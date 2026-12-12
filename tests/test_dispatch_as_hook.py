@@ -29,7 +29,9 @@ which candidate the resolver PREFERS — that is `ProbeBinaryResolutionTests` an
 `ShimArgvGateTests`, whose ordering assertions run on every OS.
 """
 
+import ctypes
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -422,6 +424,136 @@ class DispatchAsHookTests(unittest.TestCase):
         reason = self.denyReason(completed)
         self.assertIn("dispatcher error", reason.lower())
         self.assertNotIn("DOUBLE-CHECK", reason)
+
+
+class CodexSitesEnvironmentTests(unittest.TestCase):
+    """Replay the Windows desktop adapter with synthetic Store registration."""
+
+    package = "OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0"
+    package_dir = "C:\\Program Files\\WindowsApps\\" + package
+    helper = f"!exec '{package_dir}\\app\\resources\\codex.exe' git-credential"
+
+    def setUp(self):
+        self.slots = {"GIT_CONFIG_COUNT": "10"}
+        for offset, host in [(0, "chatgpt.com"), (5, "chatgpt-staging.com")]:
+            url = f"https://{host}/backend-api/codex/sites/git/"
+            for index, (key, value) in enumerate(
+                [
+                    (f"credential.{url}.helper", ""),
+                    (f"credential.{url}.helper", self.helper),
+                    (f"credential.{url}.useHttpPath", "true"),
+                    (f"http.{url}.proactiveAuth", "auto"),
+                    (f"http.{url}.followRedirects", "false"),
+                ],
+                offset,
+            ):
+                self.slots[f"GIT_CONFIG_KEY_{index}"] = key
+                self.slots[f"GIT_CONFIG_VALUE_{index}"] = value
+
+    def verdict(self, command, env=None, runtime="codex", installed=True):
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "cwd": str(ROOT),
+        }
+        argv = [str(DISPATCH_PATH), "--event", "pre", "--runtime", runtime]
+        cfg = {"tier": 4, "flags": {"sensitive_data": True}}
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+            patch.object(sys, "stdout", io.StringIO()) as output,
+            patch.object(dispatch, "resolve_context", return_value=(str(ROOT), cfg)),
+            patch.object(
+                dispatch, "_installed_codex_package", return_value=installed
+            ) as lookup,
+            patch.object(os, "environ", self.slots if env is None else env),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            dispatch.main()
+        self.assertEqual(stopped.exception.code, 0)
+        if not output.getvalue():
+            lookup.assert_called_with(self.package)
+            return "allow", ""
+        response = json.loads(output.getvalue())["hookSpecificOutput"]
+        return response["permissionDecision"], response["permissionDecisionReason"]
+
+    def test_codex_desktop_sites_does_not_stop_local_git(self):
+        for command in (
+            "git status --short --branch",
+            "git rev-parse --show-toplevel",
+            "git worktree add --detach .worktrees/example origin/main",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(command), ("allow", ""))
+
+    def test_every_slot_is_required_and_no_unrelated_override_is_admitted(self):
+        for key in self.slots:
+            missing = self.slots.copy()
+            del missing[key]
+            for env in (missing, {**self.slots, key: self.slots[key] + "x"}):
+                with self.subTest(key=key, missing=key not in env):
+                    self.assertEqual(self.verdict("git status", env)[0], "deny")
+        for key in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_10"):
+            with self.subTest(extra=key):
+                self.assertEqual(
+                    self.verdict("git status", {**self.slots, key: ""})[0], "deny"
+                )
+
+    def test_requires_both_the_codex_adapter_and_registered_store_helper(self):
+        self.assertEqual(self.verdict("git status", runtime="claude")[0], "deny")
+        self.assertEqual(self.verdict("git status", installed=False)[0], "deny")
+        for helper in (
+            self.helper.replace("WindowsApps", "Temp"),
+            self.helper.replace("2p2nqsd0c76g0", "anotherpublisher"),
+            self.helper.replace("codex.exe", "other.exe"),
+            self.helper + " --extra",
+        ):
+            env = {
+                **self.slots,
+                "GIT_CONFIG_VALUE_1": helper,
+                "GIT_CONFIG_VALUE_6": helper,
+            }
+            with self.subTest(helper=helper):
+                self.assertEqual(self.verdict("git status", env)[0], "deny")
+
+    def test_ordinary_checks_still_apply(self):
+        for command in (
+            "GIT_CONFIG_COUNT=1 git status",
+            "git -c core.hooksPath=example status",
+            "git reset --hard",
+            "git push --mirror origin",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(command)[0], "deny")
+
+    def test_helper_must_resolve_inside_the_registered_package(self):
+        def lookup(package, size, path):
+            self.assertEqual(package, self.package)
+            path.value = self.package_dir
+            return 0
+
+        exe = self.package_dir + r"\app\resources\codex.exe"
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(ctypes, "WinDLL", create=True) as dll,
+            patch.object(os.path, "isfile", return_value=True) as isfile,
+            patch.object(os.path, "realpath", return_value=exe) as realpath,
+        ):
+            api = dll.return_value.GetPackagePathByFullName
+            api.side_effect = lookup
+            self.assertTrue(dispatch._installed_codex_package(self.package))
+            realpath.assert_called_with(exe, strict=True)
+            realpath.return_value = "elsewhere"
+            self.assertFalse(dispatch._installed_codex_package(self.package))
+            realpath.return_value = exe
+            isfile.return_value = False
+            self.assertFalse(dispatch._installed_codex_package(self.package))
+            isfile.return_value = True
+            api.side_effect = OSError()
+            self.assertFalse(dispatch._installed_codex_package(self.package))
+            api.side_effect = None
+            api.return_value = 1
+            self.assertFalse(dispatch._installed_codex_package(self.package))
 
 
 class ProbeBinaryResolutionTests(unittest.TestCase):

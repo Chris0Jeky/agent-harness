@@ -1,5 +1,13 @@
 # Active workstreams
 
+## Codex desktop Git compatibility — 2026-12-12
+
+The 1.8.3 source recognizes the ten inherited settings for the two Codex Sites Git
+URLs on Windows. Both helpers must name the same registered x64 Store package in
+its standard location. Any change to that layout requires a fresh check.
+The separate configuration-file case in #17 remains open. H-22 still gates rollout.
+The installed dispatcher and consumer trust records are unchanged.
+
 ## Floor and replay repairs — 2026-10-30
 
 | Work | Source scope and remaining boundary |

@@ -73,7 +73,7 @@ import sys
 import tempfile
 import time
 
-FLOOR_VERSION = "1.8.2 (2026-10-30)"
+FLOOR_VERSION = "1.8.3 (2026-12-12)"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -5713,10 +5713,75 @@ def is_git_config_environment_name(token: str) -> bool:
     return name.startswith("GIT_CONFIG") and name != "GIT_CONFIG_NOSYSTEM"
 
 
+def _installed_codex_package(package: str) -> bool:
+    """Require the Store registration and the exact, non-redirected helper."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    root = "C:\\Program Files\\WindowsApps\\" + package
+    exe = root + r"\app\resources\codex.exe"
+    try:
+        lookup = ctypes.WinDLL("kernel32").GetPackagePathByFullName
+        lookup.argtypes = (
+            ctypes.c_wchar_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_wchar_p,
+        )
+        path = ctypes.create_unicode_buffer(512)
+        size = ctypes.c_uint32(len(path))
+        return (
+            lookup(package, ctypes.byref(size), path) == 0
+            and path.value == root
+            and os.path.isfile(exe)
+            and os.path.realpath(exe, strict=True) == exe
+        )
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _codex_sites_config(names: set[str]) -> bool:
+    """Recognize only the complete Windows desktop Sites Git configuration.
+
+    Local Codex hooks inherit the app's environment even when the shell
+    filters it. Neither configuration values nor helpers are executed here.
+    """
+    if sys.argv[1:] != ["--event", "pre", "--runtime", "codex"]:
+        return False
+    helper = os.environ.get("GIT_CONFIG_VALUE_1", "")
+    match = re.fullmatch(
+        r"!exec 'C:\\Program Files\\WindowsApps\\"
+        r"(OpenAI\.Codex_[0-9]{1,5}(?:\.[0-9]{1,5}){3}_x64__2p2nqsd0c76g0)"
+        r"\\app\\resources\\codex\.exe' git-credential",
+        helper,
+    )
+    if not match:
+        return False
+    expected = {"GIT_CONFIG_COUNT": "10"}
+    for offset, host in ((0, "chatgpt.com"), (5, "chatgpt-staging.com")):
+        url = f"https://{host}/backend-api/codex/sites/git/"
+        entries = (
+            (f"credential.{url}.helper", ""),
+            (f"credential.{url}.helper", helper),
+            (f"credential.{url}.useHttpPath", "true"),
+            (f"http.{url}.proactiveAuth", "auto"),
+            (f"http.{url}.followRedirects", "false"),
+        )
+        for index, (key, value) in enumerate(entries, offset):
+            expected[f"GIT_CONFIG_KEY_{index}"] = key
+            expected[f"GIT_CONFIG_VALUE_{index}"] = value
+    return (
+        names == expected.keys()
+        and all(os.environ.get(key) == value for key, value in expected.items())
+        and _installed_codex_package(match[1])
+    )
+
+
 def has_git_config_environment(raw: list[str]) -> bool:
     """Detect per-command or inherited Git config environment injection."""
 
-    if any(is_git_config_environment_name(name) for name in os.environ):
+    inherited = {name for name in os.environ if is_git_config_environment_name(name)}
+    if inherited and not _codex_sites_config(inherited):
         return True
     for token in raw:
         base = _EXE_SUFFIX.sub("", token.replace("\\", "/").split("/")[-1]).lower()
