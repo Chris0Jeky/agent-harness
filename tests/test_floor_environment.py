@@ -248,6 +248,7 @@ class AmbientReadInventoryTests(unittest.TestCase):
         "dangerous_git_index_file_mutation": "covered: GIT_INDEX_FILE",
         "has_dangerous_git_trace_environment": "covered: _GIT_TRACE_ENVIRONMENT",
         "has_git_config_environment": "covered: GIT_CONFIG* prefix",
+        "_codex_sites_config": "covered: the same inherited GIT_CONFIG* slots",
         "has_git_process_environment": "covered: _GIT_PROCESS_COMMAND_ENVIRONMENT",
         "check": "covered: _GIT_REPOSITORY_ENVIRONMENT (bare-push overrides)",
         "probe_path_directories": (
