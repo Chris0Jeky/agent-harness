@@ -81,7 +81,7 @@
     },
     "runtime": {
       "type": "string",
-      "enum": ["claude", "codex", "muse", "grok", "local", "owner", "tool"]
+      "enum": ["claude", "codex", "gemini", "muse", "opencode", "vibe", "grok", "local", "owner", "tool"]
     },
     "producer": {
       "description": "Who wrote the record. owner means the human; tool means a deterministic program.",

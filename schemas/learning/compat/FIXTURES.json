@@ -1,6 +1,6 @@
 {
   "schema": "learning-compat-fixtures/v1",
-  "version": 5,
+  "version": 6,
   "files": [
     {
       "path": "schemas/learning/compat/README.md",
