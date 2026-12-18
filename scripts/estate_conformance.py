@@ -580,7 +580,7 @@ FROZEN_STATUS = frozenset({"frozen", "tombstone"})
 # relies on, each hashed, so a weekly sync opens a PR only where a relied-on fact changed.
 LOCK_FILE = ".agent-harness/contract.lock"
 LOCK_SCHEMA = "estate-contract-lock/1"
-# fact id -> the line that opens its block in the laws file; a block runs to the next opener.
+# fact id -> how its whitespace-normalised block opens; a block runs to the next opener.
 # Number and title must both match: after a renumbering, a stale laws file lacks the fact instead
 # of lending it another law's text.
 CONTRACT_FACTS = {
@@ -1486,15 +1486,12 @@ def contract_facts(text: str) -> dict[str, str]:
     """Each named fact of the laws file, hashed over its whitespace-normalised block."""
     lines = text.splitlines()
     facts = {}
-    for fact, opener in CONTRACT_FACTS.items():
-        start = next((i for i, line in enumerate(lines) if opener.match(line)), None)
-        if start is None:
-            continue
-        end = start + 1
-        while end < len(lines) and not BLOCK_OPENER.match(lines[end]):
-            end += 1
+    starts = [i for i, line in enumerate(lines) if BLOCK_OPENER.match(line)]
+    for start, end in zip(starts, starts[1:] + [len(lines)]):
         block = " ".join(" ".join(lines[start:end]).split())
-        facts[fact] = hashlib.sha256(block.encode("utf-8")).hexdigest()[:16]
+        for fact, opener in CONTRACT_FACTS.items():
+            if fact not in facts and opener.match(block):
+                facts[fact] = hashlib.sha256(block.encode("utf-8")).hexdigest()[:16]
     return facts
 
 

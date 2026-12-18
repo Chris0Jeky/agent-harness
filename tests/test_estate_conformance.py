@@ -894,7 +894,7 @@ class ContractLockTests(unittest.TestCase):
             },
         )
         moved = conformance.contract_facts(
-            LAWS.replace("age three minutes", "age  three\n minutes")
+            LAWS.replace("One real review", "One  real\n review")
         )
         self.assertEqual(moved, facts)
         edited = conformance.contract_facts(
