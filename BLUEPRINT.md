@@ -118,9 +118,9 @@ A repository keeps only its own rules and points at the estate laws (claude-conf
 `rules/laws.md`) for the rest (owner decision 2026-12-18). A local rule that restates or depends on
 an estate fact names its source, so a reader can tell a local choice from a copied one. The
 conformance audit ([SPECS §9.2](./SPECS.md#92-estate-conformance-audit)) flags restatements that
-contradict the source. The facts a repository relies on are pinned by hash in
-`.agent-harness/contract.lock`, so the weekly sync opens a PR only where a relied-on fact
-changed. Drift fixes are split by authority:
+contradict the source. It is the only drift detector: the route is a weekly audit, then a fix
+PR for each repository that contradicts the laws. No repository carries a lock file of law hashes
+(owner decision 2026-12-18). Drift fixes are split by authority:
 - small models take the mechanical fixes on the low rung;
 - an Opus or Fable driver takes merge-route, review-rule and permission fixes, with the review pair.
 

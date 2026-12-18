@@ -10,8 +10,8 @@ Rules (ids are stable; the JSON names them):
 - ``banned-model``: a banned model id (superseded Codex Sol/Astra ids, Haiku 4.x, any Fable
   but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
 - ``retired-model``: a retired model (Sonnet, Opus before 5.5, the Spark contributor). GPT-5.6 Luna
-  is not retired: no dated owner decision retires it and the Codex contract still routes it as the
-  Spark fallback (agent-hq decision luna-retire-or-keep-20261218 is open).
+  is retired too (owner decision 2026-12-18) but not reported until claude-config's routing docs
+  name its successor pool, so a finding has a replacement to point at.
 - ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
   (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review). High
   only where agents take instructions (agent surfaces, scripts, workflows); a product doc that
@@ -31,9 +31,6 @@ Rules (ids are stable; the JSON names them):
 - ``muse-rationale``: a living line restricting Muse for Contributor/training mode (owner 2026-12-18).
 - ``fallback-marker`` / ``fallback-mode``: a malformed ``# fallback:`` marker, or a fail-open one on
   money, merge, deploy, permissions or secrets, which fail closed.
-- ``contract-lock-invalid`` / ``contract-drift`` / ``contract-lock-missing``: the contract lock
-  (``.agent-harness/contract.lock``) is unreadable, pins a fact that changed or misses one the
-  repository relies on, or is absent (the last two only with ``--contract``).
 
 A tier-0 or ``status: frozen`` repository is out of every sweep: no findings, ``frozen: true``.
 
@@ -61,7 +58,6 @@ from __future__ import annotations
 import argparse
 from datetime import date, timedelta
 import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -89,9 +85,6 @@ SEVERITY = {
     "muse-rationale": "low",
     "fallback-marker": "medium",
     "fallback-mode": "high",
-    "contract-lock-invalid": "medium",
-    "contract-drift": "medium",
-    "contract-lock-missing": "low",
 }
 SEVERITY_ORDER = ("high", "medium", "low")
 MODEL_RULES = frozenset({"banned-model", "retired-model"})
@@ -489,7 +482,7 @@ NEW_BLOCK = re.compile(r"^\s*(?:[-*+] |\d+[.)] |#|\||```|~~~)")
 INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
 
 
-# -- local rules, fallbacks and the contract lock (owner decisions 2026-12-18) -----------------
+# -- local rules and fallbacks (owner decisions 2026-12-18) -------------------------------------
 # A local rule tighter than the estate default needs a dated owner decision beside it: one
 # sentence of the declaration's notes (or the doc line) naming the owner and an ISO date.
 # A positive owner act in the sentence ("No owner decision as of ..." and "awaiting owner
@@ -576,39 +569,6 @@ FAIL_CLOSED_DOMAIN = re.compile(
     re.IGNORECASE,
 )
 FROZEN_STATUS = frozenset({"frozen", "tombstone"})
-# The contract lock: the facts of the estate laws (claude-config rules/laws.md) a repository
-# relies on, each hashed, so a weekly sync opens a PR only where a relied-on fact changed.
-LOCK_FILE = ".agent-harness/contract.lock"
-LOCK_SCHEMA = "estate-contract-lock/1"
-# fact id -> the line that opens its block in the laws file; a block runs to the next opener.
-CONTRACT_FACTS = {
-    "law-2-ci": re.compile(r"^2\. "),
-    "law-3-review": re.compile(r"^3\. "),
-    "law-4-merge": re.compile(r"^4\. "),
-    "law-5-tier": re.compile(r"^5\. "),
-    "law-7-human-todo": re.compile(r"^7\. "),
-    "law-9-roster": re.compile(r"^9\. "),
-}
-BLOCK_OPENER = re.compile(r"^(?:\d+\. |#{1,6} )")
-# What makes a repository rely on a fact: words its agent surfaces use, or a file it declares.
-FACT_TOPICS = {
-    "law-2-ci": re.compile(
-        r"\bCI\b|\bchecks?\b.{0,20}\b(?:green|pass|fail)", re.IGNORECASE
-    ),
-    "law-3-review": re.compile(r"\breview\w*\b|@codex\b", re.IGNORECASE),
-    "law-4-merge": re.compile(
-        r"(?<![\w/.])merg(?:e|es|ed|ing)\b|\bestate_merge\b", re.I
-    ),
-    "law-9-roster": re.compile(
-        r"\b(?:opus|sonnet|haiku|fable|sol|astra|terra|muse|ember|wonder|gemini|deepseek|"
-        r"mistral|codex|opencode|glm|grok|vibe|qwen)\b",
-        re.IGNORECASE,
-    ),
-}
-FACT_FILES = {
-    "law-5-tier": TIER_FILES,
-    "law-9-roster": (DELEGATION_FILE,),
-}
 
 
 def owner_dated(text: str) -> bool:
@@ -819,9 +779,6 @@ class Audit:
         # each finding's whole source line, by identity: an allow entry matches it, not the excerpt
         self.lines: dict[int, str] = {}
         self.suppressed = {"dated": 0, "negated": 0, "section": 0}
-        self.topics: set[str] = (
-            set()
-        )  # contract facts the repository's agent surfaces rely on
         self.human_todo_path = "HUMAN_TODO.md"
         self.context = ""
         self.scanned = 0
@@ -928,10 +885,6 @@ class Audit:
                 self._muse_rationale(rel, number, line)
             if kind in ("script", "config"):
                 self._fallback(rel, number, line)
-            if surface_of(rel) == "agent" and kind == "doc":
-                self.topics.update(
-                    fact for fact, words in FACT_TOPICS.items() if words.search(line)
-                )
             previous = line
 
     @staticmethod
@@ -1347,13 +1300,6 @@ class Audit:
         self.agents()
         self.human_todo()
         self.delegation()
-        self.topics.update(
-            fact
-            for fact, paths in FACT_FILES.items()
-            if any((self.root / rel).is_file() for rel in paths)
-        )
-        if (self.root / self.human_todo_path).is_file():
-            self.topics.add("law-7-human-todo")
 
     def delegation(self) -> None:
         text = read_text(self.root / DELEGATION_FILE)
@@ -1480,86 +1426,6 @@ def _apply_allow(run: "Audit") -> list[dict]:
     return allowed
 
 
-def contract_facts(text: str) -> dict[str, str]:
-    """Each named fact of the laws file, hashed over its whitespace-normalised block."""
-    lines = text.splitlines()
-    facts = {}
-    for fact, opener in CONTRACT_FACTS.items():
-        start = next((i for i, line in enumerate(lines) if opener.match(line)), None)
-        if start is None:
-            continue
-        end = start + 1
-        while end < len(lines) and not BLOCK_OPENER.match(lines[end]):
-            end += 1
-        block = " ".join(" ".join(lines[start:end]).split())
-        facts[fact] = hashlib.sha256(block.encode("utf-8")).hexdigest()[:16]
-    return facts
-
-
-def make_lock(contract_text: str, relies_on, as_of: date) -> dict:
-    """The lock a repository relying on ``relies_on`` should carry for this contract."""
-    facts = contract_facts(contract_text)
-    return {
-        "schema": LOCK_SCHEMA,
-        "contract": hashlib.sha256(contract_text.encode("utf-8")).hexdigest()[:12],
-        "locked": as_of.isoformat(),
-        "facts": {fact: facts[fact] for fact in sorted(relies_on) if fact in facts},
-    }
-
-
-def _check_lock(run: "Audit", contract_text: str | None) -> None:
-    path = run.root / LOCK_FILE
-    if not path.exists():
-        if contract_text is not None and run.topics:
-            run.add(
-                "contract-lock-missing",
-                LOCK_FILE,
-                0,
-                ", ".join(sorted(run.topics)),
-                "no contract lock: the weekly sync cannot tell which facts this repo relies on",
-            )
-        return
-    try:
-        lock = json.loads(read_text(path) or "")
-    except ValueError:
-        lock = None
-    facts = lock.get("facts") if isinstance(lock, dict) else None
-    if (
-        not isinstance(lock, dict)
-        or lock.get("schema") != LOCK_SCHEMA
-        or not isinstance(facts, dict)
-        or not all(isinstance(v, str) for v in facts.values())
-        or not isinstance(lock.get("contract"), str)
-        or not _iso_date(lock.get("locked"))
-    ):
-        run.add(
-            "contract-lock-invalid",
-            LOCK_FILE,
-            0,
-            "",
-            f"expected {{schema: {LOCK_SCHEMA}, contract, locked, facts: {{id: hash}}}}",
-        )
-        return
-    if contract_text is None:
-        return
-    current = contract_facts(contract_text)
-    changed = sorted(
-        fact for fact, digest in facts.items() if current.get(fact) != digest
-    )
-    unpinned = sorted((run.topics & set(current)) - set(facts))
-    if changed or unpinned:
-        run.add(
-            "contract-drift",
-            LOCK_FILE,
-            0,
-            "; ".join(
-                [f"changed: {', '.join(changed)}"] * bool(changed)
-                + [f"relied on, not locked: {', '.join(unpinned)}"] * bool(unpinned)
-            ),
-            "re-read the changed facts against this repo's rules, then refresh the lock",
-        )
-
-
 def _frozen(root: Path) -> bool:
     """Frozen only when every tier declaration present says so: the strictest one binds (law 5)."""
     verdicts = []
@@ -1589,7 +1455,6 @@ def audit(
     stale_days: int = DEFAULT_STALE_DAYS,
     reviewed_since: date | None = None,
     use_git: bool = True,
-    contract_text: str | None = None,
 ) -> dict:
     root = Path(root)
     if not root.is_dir():
@@ -1599,7 +1464,6 @@ def audit(
     allowed: list[dict] = []
     if not frozen:  # a tombstone or frozen repository is out of every sweep
         run.run(list_files(run.root, use_git))
-        _check_lock(run, contract_text)
         allowed = _apply_allow(run)
     findings = sorted(
         run.findings,
@@ -1627,7 +1491,6 @@ def audit(
         "findings": findings,
         "allowed": allowed,
         "frozen": frozen,
-        "relies_on": sorted(run.topics),
     }
 
 
@@ -1689,36 +1552,14 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--no-git", action="store_true", help="walk the tree instead of git ls-files"
     )
-    parser.add_argument(
-        "--contract",
-        type=Path,
-        help="the estate laws file (claude-config rules/laws.md): check the contract lock",
-    )
-    parser.add_argument(
-        "--print-lock",
-        action="store_true",
-        help="print the contract lock this repo should carry (needs --contract); writes nothing",
-    )
     args = parser.parse_args(argv)
     try:
-        contract_text = None
-        if args.contract is not None:
-            contract_text = read_text(args.contract)
-            if contract_text is None:
-                raise AuditError(f"{args.contract} is not readable")
-            if not contract_facts(contract_text):
-                raise AuditError(
-                    f"{args.contract} holds none of the estate laws' facts"
-                )
-        elif args.print_lock:
-            raise AuditError("--print-lock needs --contract")
         report = audit(
             args.repo,
             args.as_of,
             args.stale_days,
             args.reviewed_since,
             not args.no_git,
-            contract_text,
         )
     except AuditError as exc:
         print(f"conformance: {exc}", file=sys.stderr)
@@ -1730,12 +1571,6 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(
             errors="replace"
         )  # a legacy console code page must not crash the report
-    if args.print_lock:
-        lock = make_lock(
-            contract_text, report["relies_on"], date.fromisoformat(report["as_of"])
-        )
-        print(json.dumps(lock, indent=2))
-        return 0
     print(json.dumps(report, indent=2) if args.json else summary(report))
     return 0 if report["ok"] else 1
 
