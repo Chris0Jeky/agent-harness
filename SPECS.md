@@ -901,32 +901,43 @@ is the instrument for an estate-wide governance sweep. It is stdlib-only, reads 
 ls-files` lists as tracked or addable, else a tree walk), touches no network and writes nothing. JSON schema
 `estate-conformance/1`: `findings[]` of `{rule, severity, surface, path, line, excerpt, detail}`, most severe
 first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed, never passed silently) and
-`suppressed_prose_hits`. Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
+`suppressed_prose_hits`, and `allowed[]` (findings a reviewed exception covers, each with its
+`allowed_by` reason and date). Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
 
 | Rule | Severity | Reports |
 |---|---|---|
 | `banned-model` | high | superseded Codex ids (Sol before 6.2, Astra before 6.3), Haiku 4.x, any Fable but 5.2, a bare `fable`/`haiku` alias pin |
 | `retired-model` | medium | Sonnet, Opus before 5.5, Luna, the Spark contributor |
-| `merge-route` | high | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it |
-| `review-rule` | medium | a per-push `@codex review` (2f), treating Codex review as a gate (2g), more than two review rounds (2d), an aging floor other than three minutes (2f) |
+| `merge-route` | high (low in a product doc) | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it. Not routes: data files (JSON, YAML, TOML ...) outside agent surfaces, except a task runner's or CI's config (`package.json`, Taskfile, `.gitlab-ci.yml`, `.circleci/` ...), which runs its strings; a route inside a permission rule (`Bash(gh pr merge:*)`); a guard on a merge whose object is a list of backticked commands ("before every `gh pr merge`, check ..."); and in code a route inside a string literal that a deny list's key or a prohibition opens (`BLOCKED = ["gh pr merge"]`, `"never run gh pr merge"`), or a code comment line that forbids it (`# never call gh pr merge here`). A command is never excused by surrounding words (`test -z "$BLOCKERS" && gh pr merge`, `|| echo "not merged"`, a trailing permission comment). "No review" needs the verb merge (`auto-merge` too) on the line, never a file name (`gate-and-merge.md`) or `mergeability` |
+| `review-rule` | medium | a per-push `@codex review` (2f), treating Codex review as a gate (2g), more than two review rounds (2d), a merge aging floor under three minutes (2f; a longer floor tightens the default, and a queue's aging with no merge, PR, head or review on the line is not a merge floor) |
 | `bypass-permissions` | high | `bypassPermissions` in a committed `.claude/settings*.json` |
 | `tier-missing` / `tier-invalid` | medium | no `.agent-harness/tier.json` or legacy `.claude/tier.json`; unreadable JSON, a tier outside 0-4, an authority outside `free`/`gated`/`human-only` |
 | `tier-stale` | low | `last_reviewed` missing, older than `--stale-days` (90), or before `--reviewed-since` |
 | `agents-missing` | low | no root `AGENTS.md` |
 | `human-todo-untracked` | low | an open item in the declared human-action file with no inbox reference (`decisions/<id>.json`, `decision:<id>`, the rendered Owner inbox section) and no dated expiry |
+| `allow-invalid` / `allow-unused` | medium / low | a `.agent-harness/conformance-allow.json` entry with no rule, path glob, reason or ISO `decided` date; an entry that matched no finding (remove it) |
 
 `merge: free` is the estate default and is never a finding: only `gated` and `human-only` tighten it.
-Exclusions are deliberate and visible. Archive, legacy, history, changelog, ledger, decision-record and
-dated paths, tests and fixtures, and the human-action file (read by its own rule) are not scanned. In
+Exclusions are deliberate and visible. Archive, legacy, history, changelog, ledger, decision-record,
+release-notes (`releases/`), incident and dated paths, tests and fixtures, and the human-action file (read by its own rule) are not scanned. In
 prose a model id on a dated line, and any hit whose clause (split at `.`, `;`, `!`, `?`; a clause opening
 the line carries the unfinished sentence wrapped from the line before) describes the rule itself (retired,
 never, no, not, ...) with the hit's own words blanked, is counted in `suppressed_prose_hits`, not
-reported; a dated merge or review instruction still binds and is reported. A structured pin (any
+reported; a dated merge or review instruction still binds and is reported. A doc section under a heading
+that is a record word alone, but for a version or date (Changelog, History, Release notes, Retro, Postmortem, Incidents, Decision
+log, Timeline, Archive; "Release notes 1.2" is a record, "Preserve commit history" and "Incident response"
+are not) is counted as `section`, not scanned, until
+the next heading of the same or a higher level; under a heading that is a prohibition alone (Never, Do not,
+Must not, Forbidden, Avoid; "Never squash" is a sentence, not a list), until any next heading. ATX and
+setext headings count; a `#` line inside a code fence does not. A structured pin (any
 `*model*` key in frontmatter, config or code, compact JSON included; a `--model` flag; `-m` on a line that
 runs Codex) is never excused by wording. A model id outside agent surfaces
 (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.codex/`, `.github/`, skills, prompts, ...) is reported low: it may
 be an application's own LLM setting, which a human classifies. Squash and no-review wording is read only in
-agent-surface docs. The tests plant one instance of every rule and one lawful counterpart, and a mutation
+agent-surface docs. A reviewed exception is a committed `.agent-harness/conformance-allow.json` entry `{rule, path, match?,
+reason, decided}` (`path` a glob, `match` a substring of the finding's line); the change that adds it is
+reviewed like any other, and an unused entry is reported so the file stays small. A blank `match` is invalid
+(it would cover every line); omit it to cover the path. The allow file itself is never scanned. The tests plant one instance of every rule and one lawful counterpart, and a mutation
 table proves each rule and each exclusion bites (`tests/test_estate_conformance.py`).
 
 The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`;
