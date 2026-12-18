@@ -7,6 +7,14 @@ including an explicit owner decision recorded in the reviewed change. Never infe
 
 Declared as this repo's human-action file in `.agent-harness/tier.json` (`human_todo`).
 
+## Owner inbox
+
+Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
+
+<!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
+No open owner decisions in the agent-hq inbox for this repository.
+<!-- owner-inbox:end -->
+
 ## Open
 
 - [x] **H-1** — Deploy floor **1.6.12** to `~/.claude/hooks`. **Ticked 2026-07-27 on the owner's explicit in-session authorization (an agent performed the edit).** Canonical `main` has since moved to floor 1.6.15 via PR #71's merge; that redeploy rides the #90 fix (see changelog). **CONFIRMED DONE 2026-07-26**: `doctor` reports canonical 1.6.12 == deployed 1.6.12, and a `sync-global` dry run showed the hook bytes already identical; the same session then ran the first verified end-to-end `sync-global --apply` (from clean `main` @ `40d2af9`), which refreshed `~/.codex/AGENTS.md` (backup: `~/.codex/backups/20260726T195246Z/AGENTS.md`) and three shared skills in `~/.agents/skills` — `review-and-ship` (new) plus `resume-repo-work` and `small-safe-slice` (backups: `~/.agents/skills/.harness-backups/20260726T195246Z`). Byte-level corroboration: `copy_with_backup` backs up only files whose bytes differ, and no `dispatch.py`/`smoke_test.py` backup was created — direct proof the deployed hook bytes were already identical to canonical. Nothing left to deploy; ticking the box is yours.
