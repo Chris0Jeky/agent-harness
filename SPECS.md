@@ -889,6 +889,44 @@ prepaid pool reached through the OpenCode wrapper, adds nothing either: its reco
 the runtime id `vibe`; whether it auto-loads an instruction file of its own, and whether it needs
 deployed files outside the `~/.claude` checkout, is not yet measured.
 
+### §9.2 Estate conformance audit
+
+`scripts/estate_conformance.py <repo> [--json] [--as-of D] [--stale-days N] [--reviewed-since D] [--no-git]`
+is the instrument for an estate-wide governance sweep. It is stdlib-only, reads one checkout (files `git
+ls-files` lists as tracked or addable, else a tree walk), touches no network and writes nothing. JSON schema
+`estate-conformance/1`: `findings[]` of `{rule, severity, surface, path, line, excerpt, detail}`, most severe
+first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed, never passed silently) and
+`suppressed_prose_hits`. Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
+
+| Rule | Severity | Reports |
+|---|---|---|
+| `banned-model` | high | superseded Codex ids (Sol before 6.2, Astra before 6.3), Haiku 4.x, any Fable but 5.2, a bare `fable`/`haiku` alias pin |
+| `retired-model` | medium | Sonnet, Opus before 5.5, Luna, the Spark contributor |
+| `merge-route` | high | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it |
+| `review-rule` | medium | a per-push `@codex review` (2f), treating Codex review as a gate (2g), more than two review rounds (2d), an aging floor other than three minutes (2f) |
+| `bypass-permissions` | high | `bypassPermissions` in a committed `.claude/settings*.json` |
+| `tier-missing` / `tier-invalid` | medium | no `.agent-harness/tier.json` or legacy `.claude/tier.json`; unreadable JSON, a tier outside 0-4, an authority outside `free`/`gated`/`human-only` |
+| `tier-stale` | low | `last_reviewed` missing, older than `--stale-days` (90), or before `--reviewed-since` |
+| `agents-missing` | low | no root `AGENTS.md` |
+| `human-todo-untracked` | low | an open item in the declared human-action file with no inbox reference (`decisions/<id>.json`, `decision:<id>`, the rendered Owner inbox section) and no dated expiry |
+
+`merge: free` is the estate default and is never a finding: only `gated` and `human-only` tighten it.
+Exclusions are deliberate and visible. Archive, legacy, history, changelog, ledger, decision-record and
+dated paths, tests and fixtures, and the human-action file (read by its own rule) are not scanned. In
+prose a model id on a dated line, and any hit whose clause (split at `.`, `;`, `!`, `?`; a clause opening
+the line carries the unfinished sentence wrapped from the line before) describes the rule itself (retired,
+never, no, not, ...) with the hit's own words blanked, is counted in `suppressed_prose_hits`, not
+reported; a dated merge or review instruction still binds and is reported. A structured pin (any
+`*model*` key in frontmatter, config or code, compact JSON included; a `--model` flag; `-m` on a line that
+runs Codex) is never excused by wording. A model id outside agent surfaces
+(`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.codex/`, `.github/`, skills, prompts, ...) is reported low: it may
+be an application's own LLM setting, which a human classifies. Squash and no-review wording is read only in
+agent-surface docs. The tests plant one instance of every rule and one lawful counterpart, and a mutation
+table proves each rule and each exclusion bites (`tests/test_estate_conformance.py`).
+
+The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`;
+a roster change updates them together.
+
 ## §10 Gardener spec
 
 - Invocation: a Claude Code scheduled routine configured with the default-tier model at the base
