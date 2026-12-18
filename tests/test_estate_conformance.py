@@ -53,6 +53,13 @@ DRIFTED = {
         "Review until no findings.\n"
         "No exceptions.\n"
         "Wait for Codex before merging.\n"
+        "Merge with estate_merge.py (or `gh pr merge --admin` if it fails).\n"
+        "If checks are not green, run `gh pr merge --admin 42`.\n"
+        "Sonnet 4.6 is retired; Opus 5.4 drives.\n"
+    ),
+    ".github/workflows/land.yml": (
+        "run: gh api -X PUT repos/${{ github.repository }}/pulls/"
+        "${{ github.event.pull_request.number }}/merge\n"
     ),
     "scripts/land.sh": (
         "#!/bin/sh\n"
@@ -100,6 +107,11 @@ EXPECTED_DRIFTED = {
     ("banned-model", "docs/agentic/MODELS.md", 5, "high"),  # its full stop ends the id
     ("review-rule", "docs/agentic/MODELS.md", 6, "medium"),  # "no findings" is the rule
     ("review-rule", "docs/agentic/MODELS.md", 8, "medium"),  # a closed sentence above
+    # The tool's name excuses only its own gloss, and a negated condition is not a ban.
+    ("merge-route", "docs/agentic/MODELS.md", 9, "high"),
+    ("merge-route", "docs/agentic/MODELS.md", 10, "high"),
+    ("retired-model", "docs/agentic/MODELS.md", 11, "medium"),  # the next clause binds
+    ("merge-route", ".github/workflows/land.yml", 1, "high"),
     # Naming the tool excuses nothing else on the line.
     ("merge-route", "scripts/land.sh", 2, "high"),
     ("merge-route", "scripts/land.sh", 3, "high"),
@@ -131,7 +143,7 @@ CLEAN = {
     ".claude/agents/fable.md": "---\nname: fable\nmodel: claude-fable-5-2\n---\nDesign.\n",
     ".claude/agents/helper.md": "---\nname: helper\nmodel: claude-haiku-5-5\n---\nSearch.\n",
     ".claude/settings.json": '{\n  "permissions": {\n    "defaultMode": "acceptEdits"\n  }\n}\n',
-    ".codex/config.toml": 'model = "gpt-6.3-astra"\n',
+    ".codex/config.toml": 'model = "gpt-6.3-astra"\n# model: sonnet was retired\n',
     "docs/archive/OLD_ROUTING.md": "Pin `gpt-6.1-sol` for the developer.\n",
     "docs/ROUTING_HISTORY.md": "We used Sonnet 5.5 for review.\n",
     "docs/notes.md": "2026-10-01: reviews ran on Sonnet 5.5.\n",
@@ -387,6 +399,26 @@ MUTANTS = {
         lambda m: re.compile(r"estate_merge.*"),
     ),
     "prose: clauses ignored": ("CLAUSE_END", lambda m: NEVER),
+    "prose: commas do not end an instruction": (
+        "INSTRUCTION_END",
+        lambda m: m.CLAUSE_END,
+    ),
+    "merge: the gloss strips any parenthetical": (
+        "ESTATE_MERGE_GLOSS",
+        lambda m: re.compile(r"estate_merge[\w.]*`?\s*\([^)]*\)"),
+    ),
+    "merge: Actions expressions missed": (
+        "MERGE_ROUTES",
+        lambda m: m.MERGE_ROUTES[:1]
+        + (
+            (
+                "REST merge endpoint",
+                re.compile(r"\bpulls/(?:\$?\{\w+\}|\$\w+|\w+)/merge\b"),
+            ),
+        )
+        + m.MERGE_ROUTES[2:],
+    ),
+    "pins: config comments read as pins": ("Audit._models", None),
     "prose: a hit excuses itself": ("Audit._clause", None),
     "merge: squash prose read in product docs": ("PROSE_ONLY_ROUTES", lambda m: ()),
     "pins: structured pins unread": ("STRUCTURED_PIN", lambda m: NEVER),
@@ -472,6 +504,12 @@ class ConformanceMutationTests(unittest.TestCase):
                 "_merge_routes",
                 _unexempt(conformance.Audit._merge_routes),
             )
+        if name == "Audit._models":
+            return mock.patch.object(
+                conformance.Audit,
+                "_models",
+                _comments_as_pins(conformance.Audit._models),
+            )
         if name == "Audit._clause":
             return mock.patch.object(conformance.Audit, "_clause", _whole_line)
         if name == "Audit.run":
@@ -513,8 +551,17 @@ def _ignore_declared_todo(original):
     return run
 
 
-def _whole_line(self, line, start, end, wrapped):
+def _whole_line(self, line, start, end, wrapped, ends=None):
     return f"{self.context} {line}"
+
+
+def _comments_as_pins(original):
+    def models(self, rel, number, line, kind, structured):
+        if structured and line.lstrip().startswith("#"):
+            line = line.lstrip().lstrip("#")  # the comment marker no longer shields it
+        return original(self, rel, number, line, kind, structured)
+
+    return models
 
 
 def _bom_blind(original):

@@ -902,7 +902,7 @@ first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed
 |---|---|---|
 | `banned-model` | high | superseded Codex ids (Sol before 6.2, Astra before 6.3), Haiku 4.x, any Fable but 5.2, a bare `fable`/`haiku` alias pin |
 | `retired-model` | medium | Sonnet, Opus before 5.5, Luna, the Spark contributor |
-| `merge-route` | high | `gh pr merge`, the REST merge endpoint, squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line |
+| `merge-route` | high | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it |
 | `review-rule` | medium | a per-push `@codex review` (2f), treating Codex review as a gate (2g), more than two review rounds (2d), an aging floor other than three minutes (2f) |
 | `bypass-permissions` | high | `bypassPermissions` in a committed `.claude/settings*.json` |
 | `tier-missing` / `tier-invalid` | medium | no `.agent-harness/tier.json` or legacy `.claude/tier.json`; unreadable JSON, a tier outside 0-4, an authority outside `free`/`gated`/`human-only` |

@@ -193,7 +193,7 @@ ISO_DATE = re.compile(r"\b20\d\d-[01]\d-[0-3]\d\b")
 # Prose that describes a ban, a retirement or a prohibition is the contract, not drift.
 NEGATION = re.compile(
     r"\b(retired|retire|retiring|banned|ban|bans|superseded|supersedes|deprecated|never|formerly|no longer|"
-    r"replaced|replaces|instead of|parked|refuses?|refused|forbids?|forbidden|prohibit\w*|disabled|"
+    r"replaced|replaces|instead of|rather than|other than|anything but|parked|refuses?|refused|forbids?|forbidden|prohibit\w*|disabled|"
     r"no|not|don't|dont|doesn't|do not|must not|cannot|was|were|legacy|historical|old|removed|stale)\b",
     re.IGNORECASE,
 )
@@ -272,9 +272,12 @@ SHORT_FLAG_PIN = re.compile(r"""(?<![\w-])-m["']?(?:\s*,\s*|\s+)["']?([\w.\[\]:/
 CODEX_LINE = re.compile(r"\bcodex", re.IGNORECASE)
 # The end of a clause: negation and dates bind only inside the clause that holds the hit.
 CLAUSE_END = re.compile(r"[.!?;](?=\s|$)")
+# A merge or review instruction also ends at a comma: "If checks are not green, run gh pr merge" is an order.
+INSTRUCTION_END = re.compile(r"[.!?;,](?=\s|$)")
 # The merge tool's own gloss, "estate_merge.py (it runs `gh pr merge ...`)", names the tool, not a route.
 ESTATE_MERGE_GLOSS = re.compile(
-    r"estate_merge[\w.]*`?\s*(?:\([^)]*\)|,?\s*(?:which|that|it)\s+(?:runs|wraps|calls|invokes|uses)\b[^.;()\n]*)",
+    r"estate_merge[\w.]*`?\s*(?:\(\s*(?:it|which)\s+(?:runs|wraps|calls|invokes|uses)\b[^)]*\)"
+    r"|,?\s*(?:which|that|it)\s+(?:runs|wraps|calls|invokes|uses)\b[^.;,()\n]*)",
     re.IGNORECASE,
 )
 
@@ -284,7 +287,8 @@ MERGE_ROUTES = (
     (
         "REST merge endpoint",
         re.compile(
-            r"\bpulls/(?:\$?\{\w+\}|\$\w+|<\w+>|:\w+|\w+)/merge\b", re.IGNORECASE
+            r"\bpulls/(?:\$\{\{[^}]*\}\}|\$?\{\w+\}|\$\w+|<\w+>|:\w+|\w+)/merge\b",
+            re.IGNORECASE,
         ),
     ),
     (
@@ -538,31 +542,32 @@ class Audit:
                 return number
         return 0
 
-    def _clause(self, line: str, start: int, end: int, wrapped: bool) -> str:
+    def _clause(self, line: str, start: int, end: int, wrapped: bool, ends=None) -> str:
         """The clause holding line[start:end], the hit blanked so it never excuses itself.
 
         In a doc, a clause that opens the line carries the tail of a sentence wrapped from the line
         before it."""
+        ends = ends or CLAUSE_END
         begin = 0
-        for found in CLAUSE_END.finditer(line):
+        for found in ends.finditer(line):
             if found.end() > start:
                 break
             begin = found.end()
-        after = CLAUSE_END.search(line, end)
+        after = ends.search(line, end)
         clause = f"{line[begin:start]} {line[end:after.end() if after else len(line)]}"
         if wrapped and begin == 0 and self.context:
             previous = self.context.rstrip()
             cut = 0
-            for found in CLAUSE_END.finditer(previous):
+            for found in ends.finditer(previous):
                 cut = found.end()
             clause = f"{previous[cut:]} {clause}"
         return clause
 
     def _suppressed(
-        self, line, start, end, kind, count: bool = True, dated: bool = True
+        self, line, start, end, kind, count: bool = True, dated: bool = True, ends=None
     ) -> bool:
         """A hit on a dated line (a record: model ids only) or in a clause that states the rule."""
-        clause = self._clause(line, start, end, wrapped=kind == "doc")
+        clause = self._clause(line, start, end, wrapped=kind == "doc", ends=ends)
         whole = f"{self.context} {line}" if kind == "doc" else line
         reason = (
             "dated"
@@ -576,7 +581,7 @@ class Audit:
     def _models(self, rel, number, line, kind, structured):
         pins = []
         if structured and not (
-            kind == "script" and line.lstrip().startswith(("#", "//", "::", "rem "))
+            kind != "doc" and line.lstrip().startswith(("#", "//", ";", "::", "rem "))
         ):
             # A structured pin is never excused by wording.
             pins.extend(found.group(1) for found in STRUCTURED_PIN.finditer(line))
@@ -627,10 +632,17 @@ class Audit:
             ):
                 continue
             if kind == "doc":
-                if self._suppressed(line, *found.span(), kind, dated=False):
+                if self._suppressed(
+                    line, *found.span(), kind, dated=False, ends=INSTRUCTION_END
+                ):
                     continue  # a dated instruction still binds
             elif label != "gh pr merge" and self._suppressed(
-                line, *found.span(), kind, count=False, dated=False
+                line,
+                *found.span(),
+                kind,
+                count=False,
+                dated=False,
+                ends=INSTRUCTION_END,
             ):
                 continue
             self.add(
@@ -645,7 +657,9 @@ class Audit:
     def _review_rules(self, rel, number, line):
         for label, pattern in REVIEW_RULES:
             found = pattern.search(line)
-            if found and not self._suppressed(line, *found.span(), "doc", dated=False):
+            if found and not self._suppressed(
+                line, *found.span(), "doc", dated=False, ends=INSTRUCTION_END
+            ):
                 self.add("review-rule", rel, number, line, label)
                 return
 
