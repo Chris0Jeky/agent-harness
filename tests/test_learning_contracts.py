@@ -182,6 +182,29 @@ class ContractDataTests(unittest.TestCase):
         with self.assertRaises(lc.ContractError):
             lc._audit_keywords({"properties": {"x": {"oneOf": []}}}, "probe")
 
+    def test_each_estate_runtime_can_produce_a_record(self):
+        # Gemini (Antigravity) and OpenCode are routed runtimes in the global
+        # laws, and Mistral Vibe is its own CLI runtime. Command Code is a
+        # provider pool behind OpenCode, so it rides in `model`, never in
+        # `runtime`.
+        record = move(1, None, "candidate", "evaluating")
+        for runtime, model in (
+            ("gemini", "example-model"),
+            ("opencode", "commandcode/deepseek/deepseek-v4.1-flash"),
+            ("vibe", "mistral-5-0-flash"),
+        ):
+            producer = dict(record["producer"], runtime=runtime, model=model)
+            errors = lc.schema_errors(
+                dict(record, producer=producer), "promotion-record.schema.json"
+            )
+            self.assertEqual(errors, [], runtime)
+        unknown = dict(record["producer"], runtime="commandcode")
+        self.assertTrue(
+            lc.schema_errors(
+                dict(record, producer=unknown), "promotion-record.schema.json"
+            )
+        )
+
     def test_lifecycle_states_match_the_state_enum(self):
         self.assertEqual(set(self.life["states"]), set(self.common["state"]["enum"]))
         self.assertEqual(set(self.life["edges"]), set(self.life["states"]))
