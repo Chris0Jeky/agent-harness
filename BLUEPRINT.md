@@ -67,8 +67,9 @@ prefix deny list missed `git push -f`; Taskdeck's branch protection "required no
 
 Spend the top model writing structure and
 reviewing; run cheap models only inside mapped regions with skills, stop conditions, and
-PR-only output. A weak model + tight region + stop-hook verification beats a strong model +
-an 80k-token read mandate.
+output gated by the impact of the change (global law 10 sets which model may merge what). A
+weak model + tight region + stop-hook verification beats a strong model + an 80k-token read
+mandate.
 
 ### P7. Capture is automatic; promotion must be scheduled
 
@@ -445,9 +446,11 @@ definition (`~/.claude/agents/gardener.md` — the one canonical path this doc s
 pinned to a cheap model through three separate prose bans.
 
 - **Default-up rule**: when unsure whether a task needs judgment, use the stronger model.
-- **Hard rails**: a weak model never merges, never edits canonical docs or the deny floor,
-  never approves its own tier's gates. Pinned via `model:` in an agent definition —
-  `~/.claude/agents/*.md` globally, `.claude/agents/*.md` per repo (walls, with
+- **Hard rails**: authority scales with the impact of the change, never with the model's own
+  claim about it. Which model may push or merge at which impact is global law 10's, and this
+  blueprint does not restate it; the merge tool and triage classify impact, and when unsure the
+  higher class wins. No weaker model approves its own tier's gates. Pinned via `model:` in an
+  agent definition — `~/.claude/agents/*.md` globally, `.claude/agents/*.md` per repo (walls, with
   `tests/check-agent-models.ps1` in the config repo asserting no definition pins a banned model;
   that script is the authority on the banned set) + the routing table in global CLAUDE.md
   (convention — hooks cannot reliably see the running model, so this part is honestly a
