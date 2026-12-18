@@ -13232,7 +13232,7 @@ class WorktreeCloseoutTests(unittest.TestCase):
         self.assertNotIn("_fingerprint_created_monotonic", payload)
 
     def test_git_runner_clears_repository_redirecting_environment(self) -> None:
-        completed = subprocess.CompletedProcess(["git", "status"], 0, "", "")
+        completed = subprocess.CompletedProcess(["git", "status"], 0, b"", b"")
         poisoned = {name: "poison" for name in harness.WORKTREE_GIT_CONTEXT_ENV}
         poisoned.update(
             {
@@ -13253,7 +13253,7 @@ class WorktreeCloseoutTests(unittest.TestCase):
                         ["git", "status"], self.repo, stdin_text="object-id\n"
                     )
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(spawn.call_args.kwargs["input"], "object-id\n")
+        self.assertEqual(spawn.call_args.kwargs["input"], b"object-id\n")
         environment = spawn.call_args.kwargs["env"]
         for name in harness.WORKTREE_GIT_CONTEXT_ENV:
             self.assertNotIn(name, environment)
