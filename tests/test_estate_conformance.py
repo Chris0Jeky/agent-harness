@@ -44,7 +44,7 @@ DRIFTED = {
     ".claude/settings.json": '{\n  "permissions": {\n    "defaultMode": "bypassPermissions"\n  }\n}\n',
     ".codex/config.toml": 'model = "gpt-6.1-sol"\n',
     "scripts/ship.sh": "#!/bin/sh\ngh api -X PUT repos/o/r/pulls/$PR/merge -f merge_method=merge\n",
-    "src/app/settings.json": '{\n  "model": "gpt-5.6-luna"\n}\n',
+    "src/app/settings.json": '{\n  "model": "claude-sonnet-4-6"\n}\n',
     "docs/agentic/MODELS.md": (
         "Design work goes to Fable 5.1.\n"
         "Hard bugs go to Opus 5.4.\n"
@@ -305,6 +305,9 @@ CLEAN = {
     "docs/archive/OLD_ROUTING.md": "Pin `gpt-6.1-sol` for the developer.\n",
     "docs/ROUTING_HISTORY.md": "We used Sonnet 5.5 for review.\n",
     "docs/notes.md": "2026-10-01: reviews ran on Sonnet 5.5.\n",
+    # Luna is not retired until the owner rules (agent-hq luna-retire-or-keep-20261218)
+    ".codex/agents/spark-fallback.toml": 'model = "gpt-5.6-luna"\n',
+    "docs/agentic/LUNA.md": "Luna medium takes qualifying Spark work when Spark is unavailable.\n",
     "tests/test_models.py": 'BANNED = "gpt-6.1-sol"\n',
     "tests/helpers.py": 'PIN = "gpt-6.1-sol"\n',
     "docs/decisions/ADR-0007.md": "Pin `gpt-6.1-sol` for the developer.\n",

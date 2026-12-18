@@ -9,7 +9,9 @@ Rules (ids are stable; the JSON names them):
 
 - ``banned-model``: a banned model id (superseded Codex Sol/Astra ids, Haiku 4.x, any Fable
   but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
-- ``retired-model``: a retired model (Sonnet, Opus before 5.5, Luna, the Spark contributor).
+- ``retired-model``: a retired model (Sonnet, Opus before 5.5, the Spark contributor). GPT-5.6 Luna
+  is not retired: no dated owner decision retires it and the Codex contract still routes it as the
+  Spark fallback (agent-hq decision luna-retire-or-keep-20261218 is open).
 - ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
   (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review). High
   only where agents take instructions (agent surfaces, scripts, workflows); a product doc that
@@ -275,13 +277,6 @@ RETIRED_MODELS = (
         ),
     ),
     (
-        "Luna",
-        re.compile(
-            r"(?<![\w.])gpt-[\d.]+-luna\b|\bLuna\s+(?:low|medium|high|xhigh|max)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
         "Spark contributor",
         re.compile(
             r"(?<![\w.])muse-spark-[\d.]+-contributor\b|\bSpark[- ]contributor\b",
@@ -294,7 +289,6 @@ ALIAS_PINS = {
     "fable": "banned-model",
     "haiku": "banned-model",
     "sonnet": "retired-model",
-    "luna": "retired-model",
 }
 # Any key naming a model (model, model_id, reviewModel, CODEX_MODEL, OPENAI_MODEL=...), anywhere on the
 # line, so compact JSON and shell assignments are read too.
