@@ -24,6 +24,16 @@ Rules (ids are stable; the JSON names them):
 - ``human-todo-untracked``: an open HUMAN_TODO item with no inbox reference and no expiry.
 - ``allow-invalid`` / ``allow-unused``: an entry of the repository's reviewed-exception file
   (``.agent-harness/conformance-allow.json``) with no reason or date, or one nothing matched.
+- ``local-restriction``: a local rule tighter than the estate default (a gated authority, a
+  narrowed delegation runtime, an aging floor above 3 min) with no dated owner decision.
+- ``muse-rationale``: a living line restricting Muse for Contributor/training mode (owner 2026-12-18).
+- ``fallback-marker`` / ``fallback-mode``: a malformed ``# fallback:`` marker, or a fail-open one on
+  money, merge, deploy, permissions or secrets, which fail closed.
+- ``contract-lock-invalid`` / ``contract-drift`` / ``contract-lock-missing``: the contract lock
+  (``.agent-harness/contract.lock``) is unreadable, pins a fact that changed or misses one the
+  repository relies on, or is absent (the last two only with ``--contract``).
+
+A tier-0 or ``status: frozen`` repository is out of every sweep: no findings, ``frozen: true``.
 
 ``merge: free`` is the estate default and never a finding; only ``gated``/``human-only``
 tighten it. Dated history is excluded: archive, legacy, changelog, ledger and dated paths,
@@ -49,6 +59,7 @@ from __future__ import annotations
 import argparse
 from datetime import date, timedelta
 import fnmatch
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,10 +83,18 @@ SEVERITY = {
     "human-todo-untracked": "low",
     "allow-invalid": "medium",
     "allow-unused": "low",
+    "local-restriction": "medium",
+    "muse-rationale": "low",
+    "fallback-marker": "medium",
+    "fallback-mode": "high",
+    "contract-lock-invalid": "medium",
+    "contract-drift": "medium",
+    "contract-lock-missing": "low",
 }
 SEVERITY_ORDER = ("high", "medium", "low")
 MODEL_RULES = frozenset({"banned-model", "retired-model"})
 AUTHORITY_VALUES = frozenset({"free", "gated", "human-only"})
+TIGHTER_AUTHORITY = frozenset({"gated", "human-only"})
 TIER_FILES = (".agent-harness/tier.json", ".claude/tier.json")
 
 DOC_SUFFIXES = (".md", ".mdc", ".markdown", ".txt", ".rst", ".adoc")
@@ -476,6 +495,189 @@ NEW_BLOCK = re.compile(r"^\s*(?:[-*+] |\d+[.)] |#|\||```|~~~)")
 INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
 
 
+# -- local rules, fallbacks and the contract lock (owner decisions 2026-12-18) -----------------
+# A local rule tighter than the estate default needs a dated owner decision beside it: one
+# sentence of the declaration's notes (or the doc line) naming the owner and an ISO date.
+# A positive owner act in the sentence ("No owner decision as of ..." and "awaiting owner
+# approval" are the opposite), with a real ISO date.
+OWNER_ACT = re.compile(
+    r"\bowner(?:'s|\u2019s)?[\s-]+(?:decisions?|directions?|decided|directed|approved|approval|"
+    r"confirmed|ratified|chose|picked|picks?|asked|said|facts?)\b|\bowner\s+(?=20\d\d-\d\d-\d\d)",
+    re.IGNORECASE,
+)
+# A denial right before the act ("no owner decision", "awaiting owner approval"); the rule's own
+# body ("no merge without the owner") is no denial of the decision that set it.
+OWNER_DENIED = re.compile(
+    r"\b(?:no|not|awaiting|pending|without|unless|needs?|until)\b[\w\s']{0,20}$",
+    re.IGNORECASE,
+)
+SENTENCE_END = re.compile(r"[.;](?=\s|$)")
+DELEGATION_FILE = ".agent-harness/delegation.json"
+EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+# The estate admits these runtimes with these defaults (claude-config tools/delegation_policy.py;
+# a default change updates both). Grok is parked estate-wide: closing it locally restates the
+# estate, never narrows it.
+DELEGATION_DEFAULTS = {
+    "muse": {
+        "modes": ("lens", "investigate", "worker"),
+        "web": ("lens", "investigate", "worker"),
+        "commit": True,
+        "trust_workspace": True,
+        "max_steps": 60,
+        "max_timeout_seconds": 1800,
+        "max_workers": 3,
+        "max_sweep_targets": 8,
+        "max_effort": "xhigh",
+    },
+    "local": {
+        "modes": ("lens", "worker"),
+        "max_timeout_seconds": 900,
+        "max_workers": 1,
+        "max_inline_chars": 70000,
+        "repos_denied": ("hq-private",),
+    },
+}
+# A merge aging floor longer than the estate's three minutes tightens law 2f.
+LONG_AGING = re.compile(
+    r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b[^,;.]{0,20}?"
+    r"\b(?:(?:[4-9]|[1-9]\d+)[- ]?min(?:ute)?s?|(?:an|[1-9]\d*)[- ]?h(?:ours?|rs?)?)\b",
+    re.IGNORECASE,
+)
+# Owner fact 2026-12-18: Muse is allowed like any provider; Ember, Wonder and Wonder Full have no
+# Contributor (training) mode; the Spark contributor is retired. A living rule that restricts Muse
+# for that reason is stale.
+# The wrapper's own flag (`--contributor-mode off`) is wiring, not a reason.
+MUSE_TRAINING = re.compile(
+    r"(?<![-\w])contributor[\s-]+(?:mode|model|tier|terms)\b|\bcontributor\s*\(training\)"
+    r"|\b(?:muse|meta|spark|ember|wonder)\b.{0,60}\btrains?\s+on\b",
+    re.IGNORECASE,
+)
+MUSE_RESTRICTION = re.compile(
+    r"\b(?:never|not|no|only|refus\w*|forbid\w*|restrict\w*|avoid\w*|block\w*|"
+    r"disallow\w*|exclud\w*|private|sensitive|client)\b",
+    re.IGNORECASE,
+)
+MUSE_NAME = re.compile(r"\b(?:muse|meta|spark|ember|wonder)\b", re.IGNORECASE)
+OTHER_PROVIDER = re.compile(
+    r"\b(?:grok|opencode|glm|deepseek|mistral|vibe|qwen|codex|gemini|claude)\b",
+    re.IGNORECASE,
+)
+MUSE_FACT = re.compile(
+    r"\bretired\b|\b(?:has|have|with)\s+no\s+contributor\b"
+    r"|\b(?:never|not|no\s+longer|doesn't|does\s+not)\s+trains?\s+on\b",
+    re.IGNORECASE,
+)
+# A fallback declares its mode on the line above it (owner decision 2026-12-18):
+# `# fallback: <id> <fail-closed|fail-open-alarm> - <why>`.
+# The marker is lower case; a prose comment ("// Fallback: scan by attribute") is no marker.
+FALLBACK_LINE = re.compile(r"^\s*(?:#|//)\s*fallback\s*:")
+FALLBACK_MARKER = re.compile(
+    r"^\s*(?:#|//) fallback: (\S+) (fail-closed|fail-open-alarm) - (\S.*)$"
+)
+# Money, merge, deploy, permissions and secrets fail closed; everything else may fail open with
+# an alarm.
+FAIL_CLOSED_DOMAIN = re.compile(
+    r"(?<![a-z])(?:money|payments?|billing|trad(?:e|es|ing)|merg(?:e|es|ing)|deploy\w*|"
+    r"permissions?|secrets?|tokens?|credentials?)(?![a-z])",
+    re.IGNORECASE,
+)
+FROZEN_STATUS = frozenset({"frozen", "tombstone"})
+# The contract lock: the facts of the estate laws (claude-config rules/laws.md) a repository
+# relies on, each hashed, so a weekly sync opens a PR only where a relied-on fact changed.
+LOCK_FILE = ".agent-harness/contract.lock"
+LOCK_SCHEMA = "estate-contract-lock/1"
+# fact id -> the line that opens its block in the laws file; a block runs to the next opener.
+CONTRACT_FACTS = {
+    "law-1-ci": re.compile(r"^1\. "),
+    "law-2-review": re.compile(r"^2\. "),
+    "law-5-human-todo": re.compile(r"^5\. "),
+    "law-9-tier": re.compile(r"^9\. "),
+    "law-10-merge": re.compile(r"^10\. "),
+    "tier-ladder": re.compile(r"^## Tier ladder"),
+    "roster": re.compile(r"^\s*\| Model \| Role"),
+}
+BLOCK_OPENER = re.compile(r"^(?:\d+\. |#{1,6} |\s*\| Model \| Role)")
+# What makes a repository rely on a fact: words its agent surfaces use, or a file it declares.
+FACT_TOPICS = {
+    "law-1-ci": re.compile(
+        r"\bCI\b|\bchecks?\b.{0,20}\b(?:green|pass|fail)", re.IGNORECASE
+    ),
+    "law-2-review": re.compile(r"\breview\w*\b|@codex\b", re.IGNORECASE),
+    "law-10-merge": re.compile(
+        r"(?<![\w/.])merg(?:e|es|ed|ing)\b|\bestate_merge\b", re.I
+    ),
+    "roster": re.compile(
+        r"\b(?:opus|sonnet|haiku|fable|sol|astra|terra|muse|ember|wonder|gemini|deepseek|"
+        r"mistral|codex|opencode|glm|grok|vibe|qwen)\b",
+        re.IGNORECASE,
+    ),
+}
+FACT_FILES = {
+    "law-9-tier": TIER_FILES,
+    "tier-ladder": TIER_FILES,
+    "roster": (DELEGATION_FILE,),
+}
+
+
+def owner_dated(text: str) -> bool:
+    """One sentence naming a positive owner act and a valid ISO date."""
+    for sentence in SENTENCE_END.split(text):
+        acted = any(
+            not OWNER_DENIED.search(sentence[: act.start()])
+            for act in OWNER_ACT.finditer(sentence)
+        )
+        if acted and any(_iso_date(d.group()) for d in ISO_DATE.finditer(sentence)):
+            return True
+    return False
+
+
+def _owner_dated(data: dict) -> bool:
+    notes = data.get("notes")
+    return isinstance(notes, str) and owner_dated(notes)
+
+
+def _narrowings(runtime: str, declared, defaults: dict) -> list[str]:
+    """Each way a declaration closes or lowers what the estate's default admits."""
+    if declared is False or declared is None:
+        return [f"{runtime} disabled"]
+    if not isinstance(declared, dict):
+        return []
+    found = []
+    for key, default in defaults.items():
+        value = declared.get(key)
+        if value is None:
+            continue
+        if key == "repos_denied" and isinstance(value, (list, str)):
+            value = [value] if isinstance(value, str) else value
+            found += [
+                f"{runtime}.repos_denied adds {r}" for r in value if r not in default
+            ]
+        elif key == "modes" and isinstance(value, list):
+            found += [f"{runtime}.modes drops {m}" for m in default if m not in value]
+        elif key == "web":
+            closed = (
+                list(default)
+                if value is False
+                else [
+                    m
+                    for m in default
+                    if isinstance(value, dict) and value.get(m) is False
+                ]
+            )
+            found += [f"{runtime}.web closes {m}" for m in closed]
+        elif isinstance(default, bool):
+            if value is False and default is True:
+                found.append(f"{runtime}.{key} off")
+        elif key == "max_effort":
+            if value in EFFORT_ORDER and EFFORT_ORDER.index(value) < EFFORT_ORDER.index(
+                default
+            ):
+                found.append(f"{runtime}.max_effort {value} below {default}")
+        elif type(value) is int and type(default) is int and value < default:
+            found.append(f"{runtime}.{key} {value} below {default}")
+    return found
+
+
 def _executable_config(rel: str) -> bool:
     lowered = rel.lower()
     return any(
@@ -625,6 +827,9 @@ class Audit:
         # each finding's whole source line, by identity: an allow entry matches it, not the excerpt
         self.lines: dict[int, str] = {}
         self.suppressed = {"dated": 0, "negated": 0, "section": 0}
+        self.topics: set[str] = (
+            set()
+        )  # contract facts the repository's agent surfaces rely on
         self.human_todo_path = "HUMAN_TODO.md"
         self.context = ""
         self.scanned = 0
@@ -726,6 +931,15 @@ class Audit:
                 self._merge_routes(rel, number, line, kind)
             if kind == "doc":
                 self._review_rules(rel, number, line)
+                self._long_aging(rel, number, line)
+            if kind in ("doc", "config"):
+                self._muse_rationale(rel, number, line)
+            if kind in ("script", "config"):
+                self._fallback(rel, number, line)
+            if surface_of(rel) == "agent" and kind == "doc":
+                self.topics.update(
+                    fact for fact, words in FACT_TOPICS.items() if words.search(line)
+                )
             previous = line
 
     @staticmethod
@@ -904,6 +1118,69 @@ class Audit:
                 self.add("review-rule", rel, number, line, label)
                 return
 
+    def _long_aging(self, rel, number, line):
+        found = LONG_AGING.search(line)
+        if (
+            found
+            and REVIEW_CONTEXT.search(line)
+            and not PROHIBITION.search(line[: found.start()])
+            and not owner_dated(line)
+        ):
+            self.add(
+                "local-restriction",
+                rel,
+                number,
+                line,
+                "merge aging floor above the estate's three minutes (law 2f) with no dated "
+                "owner decision on the line",
+            )
+
+    def _muse_rationale(self, rel, number, line):
+        found = MUSE_TRAINING.search(line)
+        if (
+            found
+            # the restriction is the line's, not the training clause's own "never trains on"
+            and MUSE_RESTRICTION.search(
+                line[: found.start()] + " " + line[found.end() :]
+            )
+            and (MUSE_NAME.search(line) or not OTHER_PROVIDER.search(line))
+            and not MUSE_FACT.search(line)
+            and not ISO_DATE.search(line[: found.start()])
+        ):
+            self.add(
+                "muse-rationale",
+                rel,
+                number,
+                line,
+                "restricts Muse for Contributor/training mode: Muse is allowed like any "
+                "provider, Ember/Wonder/Wonder Full have no Contributor mode and the Spark "
+                "contributor is retired (owner 2026-12-18)",
+            )
+
+    def _fallback(self, rel, number, line):
+        if not FALLBACK_LINE.match(line):
+            return
+        marker = FALLBACK_MARKER.match(line)
+        if not marker:
+            self.add(
+                "fallback-marker",
+                rel,
+                number,
+                line,
+                "malformed: `# fallback: <id> <fail-closed|fail-open-alarm> - <why>`",
+            )
+        elif marker.group(2) == "fail-open-alarm" and FAIL_CLOSED_DOMAIN.search(
+            marker.group(1) + " " + marker.group(3)
+        ):
+            self.add(
+                "fallback-mode",
+                rel,
+                number,
+                line,
+                "fails open on money, merge, deploy, permissions or secrets, which fail "
+                "closed (owner decision 2026-12-18)",
+            )
+
     # -- declarations ----------------------------------------------------------------------
     def tier(self) -> dict | None:
         present = [rel for rel in TIER_FILES if (self.root / rel).is_file()]
@@ -951,6 +1228,15 @@ class Audit:
                             0,
                             "",
                             f"authority.{key} {value!r} is not free|gated|human-only",
+                        )
+                    elif value in TIGHTER_AUTHORITY and not _owner_dated(data):
+                        self.add(
+                            "local-restriction",
+                            rel,
+                            0,
+                            f"authority.{key}: {value}",
+                            "tighter than the estate's free default with no dated owner "
+                            "decision in notes",
                         )
         reviewed = data.get("last_reviewed")
         try:
@@ -1068,6 +1354,40 @@ class Audit:
         self.bypass(files)
         self.agents()
         self.human_todo()
+        self.delegation()
+        self.topics.update(
+            fact
+            for fact, paths in FACT_FILES.items()
+            if any((self.root / rel).is_file() for rel in paths)
+        )
+        if (self.root / self.human_todo_path).is_file():
+            self.topics.add("law-5-human-todo")
+
+    def delegation(self) -> None:
+        text = read_text(self.root / DELEGATION_FILE)
+        if text is None:
+            return
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return  # delegation_policy.py fails closed on it; its schema is that tool's
+        if not isinstance(data, dict):
+            return
+        narrowed = [
+            item
+            for runtime, defaults in DELEGATION_DEFAULTS.items()
+            if runtime in data
+            for item in _narrowings(runtime, data[runtime], defaults)
+        ]
+        if narrowed and not _owner_dated(data):
+            self.add(
+                "local-restriction",
+                DELEGATION_FILE,
+                0,
+                "; ".join(narrowed),
+                "narrows a runtime the estate admits with no dated owner decision in notes: "
+                "restore the default or record the decision",
+            )
 
 
 def _iso_date(value) -> bool:
@@ -1168,19 +1488,132 @@ def _apply_allow(run: "Audit") -> list[dict]:
     return allowed
 
 
+def contract_facts(text: str) -> dict[str, str]:
+    """Each named fact of the laws file, hashed over its whitespace-normalised block."""
+    lines = text.splitlines()
+    facts = {}
+    for fact, opener in CONTRACT_FACTS.items():
+        start = next((i for i, line in enumerate(lines) if opener.match(line)), None)
+        if start is None:
+            continue
+        end = start + 1
+        table = lines[start].lstrip().startswith("|")
+        while end < len(lines) and (
+            lines[end].lstrip().startswith("|")
+            if table
+            else not BLOCK_OPENER.match(lines[end])
+        ):
+            end += 1
+        block = " ".join(" ".join(lines[start:end]).split())
+        facts[fact] = hashlib.sha256(block.encode("utf-8")).hexdigest()[:16]
+    return facts
+
+
+def make_lock(contract_text: str, relies_on, as_of: date) -> dict:
+    """The lock a repository relying on ``relies_on`` should carry for this contract."""
+    facts = contract_facts(contract_text)
+    return {
+        "schema": LOCK_SCHEMA,
+        "contract": hashlib.sha256(contract_text.encode("utf-8")).hexdigest()[:12],
+        "locked": as_of.isoformat(),
+        "facts": {fact: facts[fact] for fact in sorted(relies_on) if fact in facts},
+    }
+
+
+def _check_lock(run: "Audit", contract_text: str | None) -> None:
+    path = run.root / LOCK_FILE
+    if not path.exists():
+        if contract_text is not None and run.topics:
+            run.add(
+                "contract-lock-missing",
+                LOCK_FILE,
+                0,
+                ", ".join(sorted(run.topics)),
+                "no contract lock: the weekly sync cannot tell which facts this repo relies on",
+            )
+        return
+    try:
+        lock = json.loads(read_text(path) or "")
+    except ValueError:
+        lock = None
+    facts = lock.get("facts") if isinstance(lock, dict) else None
+    if (
+        not isinstance(lock, dict)
+        or lock.get("schema") != LOCK_SCHEMA
+        or not isinstance(facts, dict)
+        or not all(isinstance(v, str) for v in facts.values())
+        or not isinstance(lock.get("contract"), str)
+        or not _iso_date(lock.get("locked"))
+    ):
+        run.add(
+            "contract-lock-invalid",
+            LOCK_FILE,
+            0,
+            "",
+            f"expected {{schema: {LOCK_SCHEMA}, contract, locked, facts: {{id: hash}}}}",
+        )
+        return
+    if contract_text is None:
+        return
+    current = contract_facts(contract_text)
+    changed = sorted(
+        fact for fact, digest in facts.items() if current.get(fact) != digest
+    )
+    unpinned = sorted((run.topics & set(current)) - set(facts))
+    if changed or unpinned:
+        run.add(
+            "contract-drift",
+            LOCK_FILE,
+            0,
+            "; ".join(
+                [f"changed: {', '.join(changed)}"] * bool(changed)
+                + [f"relied on, not locked: {', '.join(unpinned)}"] * bool(unpinned)
+            ),
+            "re-read the changed facts against this repo's rules, then refresh the lock",
+        )
+
+
+def _frozen(root: Path) -> bool:
+    """Frozen only when every tier declaration present says so: the strictest one binds (law 9)."""
+    verdicts = []
+    for rel in TIER_FILES:
+        if not (root / rel).is_file():
+            continue
+        try:
+            data = json.loads(read_text(root / rel) or "")
+        except ValueError:
+            return False  # an unreadable declaration is audited, never skipped
+        verdicts.append(
+            isinstance(data, dict)
+            and (
+                (type(data.get("tier")) is int and data["tier"] == 0)
+                or (
+                    isinstance(data.get("status"), str)
+                    and data["status"] in FROZEN_STATUS
+                )
+            )
+        )
+    return bool(verdicts) and all(verdicts)
+
+
 def audit(
     root,
     as_of: date | None = None,
     stale_days: int = DEFAULT_STALE_DAYS,
     reviewed_since: date | None = None,
     use_git: bool = True,
+    contract_text: str | None = None,
 ) -> dict:
     root = Path(root)
     if not root.is_dir():
         raise AuditError(f"{root} is not a directory")
     run = Audit(root.resolve(), as_of or date.today(), stale_days, reviewed_since)
-    run.run(list_files(run.root, use_git))
-    allowed = _apply_allow(run)
+    frozen = _frozen(run.root)
+    allowed: list[dict] = []
+    if not frozen:  # a tombstone or frozen repository is out of every sweep
+        run.run(list_files(run.root, use_git))
+        _check_lock(run, contract_text)
+        allowed = _apply_allow(run)
     findings = sorted(
         run.findings,
         key=lambda f: (
@@ -1206,6 +1639,8 @@ def audit(
         "suppressed_prose_hits": run.suppressed,
         "findings": findings,
         "allowed": allowed,
+        "frozen": frozen,
+        "relies_on": sorted(run.topics),
     }
 
 
@@ -1267,10 +1702,36 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--no-git", action="store_true", help="walk the tree instead of git ls-files"
     )
+    parser.add_argument(
+        "--contract",
+        type=Path,
+        help="the estate laws file (claude-config rules/laws.md): check the contract lock",
+    )
+    parser.add_argument(
+        "--print-lock",
+        action="store_true",
+        help="print the contract lock this repo should carry (needs --contract); writes nothing",
+    )
     args = parser.parse_args(argv)
     try:
+        contract_text = None
+        if args.contract is not None:
+            contract_text = read_text(args.contract)
+            if contract_text is None:
+                raise AuditError(f"{args.contract} is not readable")
+            if not contract_facts(contract_text):
+                raise AuditError(
+                    f"{args.contract} holds none of the estate laws' facts"
+                )
+        elif args.print_lock:
+            raise AuditError("--print-lock needs --contract")
         report = audit(
-            args.repo, args.as_of, args.stale_days, args.reviewed_since, not args.no_git
+            args.repo,
+            args.as_of,
+            args.stale_days,
+            args.reviewed_since,
+            not args.no_git,
+            contract_text,
         )
     except AuditError as exc:
         print(f"conformance: {exc}", file=sys.stderr)
@@ -1282,6 +1743,12 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(
             errors="replace"
         )  # a legacy console code page must not crash the report
+    if args.print_lock:
+        lock = make_lock(
+            contract_text, report["relies_on"], date.fromisoformat(report["as_of"])
+        )
+        print(json.dumps(lock, indent=2))
+        return 0
     print(json.dumps(report, indent=2) if args.json else summary(report))
     return 0 if report["ok"] else 1
 

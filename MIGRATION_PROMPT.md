@@ -14,7 +14,7 @@ top routed model: do the judgment work yourself (tier reasoning, region maps, la
 anything irreversible); delegate only mechanical sweeps.
 
 RESOURCES (read in this order, nothing else up front; discover paths, do not assume a user profile):
-1. <agent-harness-root>/BLUEPRINT.md   — the tier ladder and design principles P1-P12
+1. <agent-harness-root>/BLUEPRINT.md   — the tier ladder and design principles P1-P17
 2. <agent-harness-root>/SPECS.md       — schemas, budgets, hook wiring, skeletons
 3. <config-root>/ESTATE.md             — this repo's assigned tier + flags, when current for this machine
 4. The per-repo appendix pasted below this prompt     — priorities and cautions for THIS repo
