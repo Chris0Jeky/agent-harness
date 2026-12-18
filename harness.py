@@ -704,8 +704,9 @@ def worktree_git_runner(
         return subprocess.CompletedProcess(command, 127, "", failure)
     # Bytes in, decoded here: under `text=True` Windows decodes in reader
     # threads with the locale code page, so a UTF-8 path byte such as 0x81
-    # killed the thread and returned `stdout=None` with exit 0. Git emits
-    # paths as UTF-8; anything that is not UTF-8 fails closed as exit 125.
+    # killed the thread and returned `stdout=None` with exit 0. Git for
+    # Windows emits UTF-8; on POSIX, filename bytes that are not UTF-8 (and
+    # any other non-UTF-8 output) fail closed as exit 125.
     try:
         raw = subprocess.run(
             spawn_argv,
