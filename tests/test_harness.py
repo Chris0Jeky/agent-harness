@@ -11629,6 +11629,34 @@ class WorktreeCloseoutTests(unittest.TestCase):
 
         return runner, calls, state
 
+    def test_runner_decodes_utf8_paths_the_windows_code_page_rejects(self) -> None:
+        # "\u0101" is C4 81 in UTF-8; 0x81 is undefined in cp1252, which made
+        # the Windows reader thread die and the plan crash on stdout=None.
+        name = "\u0101-note.md"
+        (self.repo / name).write_text("x\n", encoding="utf-8")
+        result = harness.worktree_git_runner(
+            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            self.repo,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"?? {name}", result.stdout.split("\0"))
+
+    def test_runner_fails_closed_on_output_that_is_not_utf8(self) -> None:
+        blob = self.base / "not-utf8.bin"
+        blob.write_bytes(b"\xff\xfe\x81\n")
+        sha = self.git("hash-object", "-w", str(blob)).stdout.strip()
+        result = harness.worktree_git_runner(
+            ["git", "cat-file", "blob", sha], self.repo
+        )
+        self.assertEqual((result.returncode, result.stdout), (125, ""))
+
+    def test_plan_inspects_a_worktree_holding_a_non_code_page_path(self) -> None:
+        worktree = self.add_worktree("utf8-path")
+        (worktree / "\u0101-draft.md").write_text("x\n", encoding="utf-8")
+        candidate = self.candidate(self.plan(), worktree)
+        self.assertIn("tracked_or_untracked_changes", candidate["reasons"])
+        self.assertIn("?? \u0101-draft.md", candidate["changes"])
+
     def test_cooperative_lease_lifecycle_is_exclusive_explicit_and_expiring(
         self,
     ) -> None:
@@ -13204,7 +13232,7 @@ class WorktreeCloseoutTests(unittest.TestCase):
         self.assertNotIn("_fingerprint_created_monotonic", payload)
 
     def test_git_runner_clears_repository_redirecting_environment(self) -> None:
-        completed = subprocess.CompletedProcess(["git", "status"], 0, "", "")
+        completed = subprocess.CompletedProcess(["git", "status"], 0, b"", b"")
         poisoned = {name: "poison" for name in harness.WORKTREE_GIT_CONTEXT_ENV}
         poisoned.update(
             {
@@ -13225,7 +13253,7 @@ class WorktreeCloseoutTests(unittest.TestCase):
                         ["git", "status"], self.repo, stdin_text="object-id\n"
                     )
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(spawn.call_args.kwargs["input"], "object-id\n")
+        self.assertEqual(spawn.call_args.kwargs["input"], b"object-id\n")
         environment = spawn.call_args.kwargs["env"]
         for name in harness.WORKTREE_GIT_CONTEXT_ENV:
             self.assertNotIn(name, environment)
