@@ -141,6 +141,23 @@ DRIFTED = {
     ),
     ".muse/agents.json": '{"agents": {"scout": {"model":"haiku"}}}\n',
     ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
+    # Local rules tighter than the estate's, with no dated owner decision (owner 2026-12-18).
+    ".agent-harness/delegation.json": json.dumps(
+        {
+            "schema_version": 1,
+            "muse": {"modes": [], "web": {"worker": False}, "max_effort": "high"},
+            "grok": {"modes": []},
+            "notes": "Muse is off here.",
+        }
+    ),
+    "agents/age.md": "Every PR head ages 10 minutes before merge (the owner's call).\n",
+    "agents/muse.md": "Never use Muse here: its contributor mode trains on our code.\n",
+    "scripts/fallbacks.py": (
+        "# fallback: estop-read fail-open-alarm - merge proceeds when the estop file is gone\n"
+        "def a(): pass\n"
+        "# fallback: cache-warm fail-open\n"
+        "def b(): pass\n"
+    ),
     "HUMAN_TODO.md": (
         "# HUMAN_TODO\n\n## Open\n\n"
         "- [ ] **H-1** Rotate the deploy key.\n  - It blocks the release.\n"
@@ -201,6 +218,11 @@ EXPECTED_DRIFTED = {
     ("merge-route", "agents/land.md", 14, "high"),
     ("merge-route", "agents/ship.md", 2, "high"),
     ("merge-route", "package.json", 1, "high"),
+    ("local-restriction", ".agent-harness/delegation.json", 0, "medium"),
+    ("local-restriction", "agents/age.md", 1, "medium"),
+    ("muse-rationale", "agents/muse.md", 1, "low"),
+    ("fallback-mode", "scripts/fallbacks.py", 1, "high"),
+    ("fallback-marker", "scripts/fallbacks.py", 3, "medium"),
     ("merge-route", "scripts/cond.sh", 2, "high"),
     ("merge-route", "scripts/cond.sh", 3, "high"),
     ("merge-route", "scripts/cond.sh", 4, "high"),
@@ -216,6 +238,33 @@ EXPECTED_DRIFTED = {
 DRIFTED_FINDINGS = len(EXPECTED_DRIFTED) + 2 - 1
 
 CLEAN = {
+    # Local rules the estate allows: a dated owner decision, a looser ceiling, Grok parked,
+    # the owner fact itself, a well-formed fallback that fails open off the money path.
+    ".agent-harness/delegation.json": json.dumps(
+        {
+            "schema_version": 1,
+            "muse": {
+                "max_workers": 5,
+                "worker_network": "proxy-only",
+                "max_steps": 120,
+            },
+            "grok": {"modes": []},
+        }
+    ),
+    "agents/age2.md": (
+        "PR heads age 10 minutes before merge (owner decision 2026-11-02).\n"
+        "The scheduler ages queued jobs 10 minutes.\n"
+    ),
+    "agents/muse2.md": (
+        "Muse Ember, Wonder and Wonder Full have no Contributor mode; the Spark contributor"
+        " model is retired.\nUse Muse like any provider.\n"
+    ),
+    "scripts/fallbacks2.py": (
+        "# fallback: cache-warm fail-open-alarm - a cold cache only slows the next run\n"
+        "def a(): pass\n"
+        "# fallback: merge-gate fail-closed - no estop file means no merge\n"
+        "def b(): pass\n"
+    ),
     ".agent-harness/tier.json": "\ufeff"  # a byte-order mark is still JSON
     + json.dumps(
         {
@@ -337,18 +386,35 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertGreater(report["suppressed_prose_hits"]["negated"], 0)
 
     def test_merge_free_is_never_drift_but_an_unknown_authority_is_invalid(self):
-        for value in ("free", "gated", "human-only"):
+        # A tighter authority stands only on a dated owner decision in notes (owner 2026-12-18).
+        decided = {"notes": "Owner decision 2026-12-01: merges wait for the owner."}
+        for value, extra, rules in (
+            ("free", {}, set()),
+            ("gated", decided, set()),
+            ("human-only", decided, set()),
+            ("gated", {}, {"local-restriction"}),
+            (
+                "human-only",
+                {"notes": "merges wait for the owner"},
+                {"local-restriction"},
+            ),
+        ):
             (self.clean / ".agent-harness/tier.json").write_text(
                 json.dumps(
                     {
                         "tier": 1,
                         "authority": {"push": "free", "merge": value},
                         "last_reviewed": "2026-12-10",
+                        **extra,
                     }
                 ),
                 encoding="utf-8",
             )
-            self.assertEqual(self.run_audit(self.clean)["findings"], [], value)
+            self.assertEqual(
+                {f["rule"] for f in self.run_audit(self.clean)["findings"]},
+                rules,
+                value,
+            )
         # Unhashable values must not crash the audit.
         for value in ("yolo", [], {"x": 1}):
             (self.clean / ".agent-harness/tier.json").write_text(
@@ -547,6 +613,43 @@ MUTANTS = {
             )
         )(m._allow_matches),
     ),
+    "local: an owner decision without a date excuses": (
+        "OWNER_DATED",
+        lambda m: re.compile(r"\bowner\b", re.IGNORECASE),
+    ),
+    "local: delegation narrowing not read": (
+        "_narrowings",
+        lambda m: lambda runtime, declared, defaults: [],
+    ),
+    "local: looser ceilings read as narrowing": (
+        "_narrowings",
+        lambda m: lambda runtime, declared, defaults: (
+            [f"{runtime} declared"] if isinstance(declared, dict) and declared else []
+        ),
+    ),
+    "local: a parked runtime counts as narrowed": (
+        "DELEGATION_DEFAULTS",
+        lambda m: {
+            **m.DELEGATION_DEFAULTS,
+            "grok": {"modes": ("lens", "web", "worker")},
+        },
+    ),
+    "local: long aging floors not read": ("LONG_AGING", lambda m: NEVER),
+    "local: queue aging read as a merge floor": (
+        "REVIEW_CONTEXT",
+        lambda m: re.compile(r"."),
+    ),
+    "muse: rationale not read": ("MUSE_TRAINING", lambda m: NEVER),
+    "muse: the owner fact itself flagged": ("MUSE_FACT", lambda m: NEVER),
+    "fallback: malformed markers pass": ("FALLBACK_LINE", lambda m: NEVER),
+    "fallback: fail-open on a money or merge path passes": (
+        "FAIL_CLOSED_DOMAIN",
+        lambda m: NEVER,
+    ),
+    "fallback: a fail-closed marker flagged": (
+        "FAIL_CLOSED_DOMAIN",
+        lambda m: re.compile(r"."),
+    ),
     "allow: unused entries not reported": (
         "_report_unused",
         lambda m: lambda run, entries, used: None,
@@ -686,6 +789,156 @@ MUTANTS = {
     "human-todo: never reported": ("OPEN_ITEM", lambda m: NEVER),
     "human-todo: declared path ignored": ("Audit.run", None),
 }
+
+
+LAWS = (
+    "# Global laws\n\n## Non-negotiable\n\n"
+    "1. Never merge a PR with failing CI.\n   Billing refusals are absent CI.\n"
+    "2. Every PR gets one real review.\n   - **2f** Heads age three minutes.\n"
+    "5. Surface the human-action file.\n"
+    "9. Check the tier declaration.\n"
+    "10. Merge through estate_merge.py.\n"
+    "11. Every gate loop terminates.\n\n"
+    "## Tier ladder\n\nT0 tombstone - T4 live wire.\n\n"
+    "## Working style\n\n"
+    "  | Model | Role | Hard limits |\n  |---|---|---|\n  | Opus 5.5 | driver | - |\n"
+    "\n  Sol high is measured.\n"
+)
+
+
+class ContractLockTests(unittest.TestCase):
+    """The lock pins only the facts a repository relies on (owner decision 2026-12-18)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def audit(self, repo, laws=LAWS):
+        return conformance.audit(repo, as_of=AS_OF, use_git=False, contract_text=laws)
+
+    def rules(self, report, prefix="contract"):
+        return {
+            (f["rule"], f["excerpt"])
+            for f in report["findings"]
+            if f["rule"].startswith(prefix)
+        }
+
+    def test_facts_are_blocks_and_ignore_whitespace(self):
+        facts = conformance.contract_facts(LAWS)
+        self.assertEqual(
+            set(facts),
+            {
+                "law-1-ci",
+                "law-2-review",
+                "law-5-human-todo",
+                "law-9-tier",
+                "law-10-merge",
+                "tier-ladder",
+                "roster",
+            },
+        )
+        moved = conformance.contract_facts(
+            LAWS.replace("one real review", "one  real\n review")
+        )
+        self.assertEqual(moved, facts)
+        edited = conformance.contract_facts(
+            LAWS.replace("three minutes", "five minutes")
+        )
+        self.assertEqual({k for k in facts if facts[k] != edited[k]}, {"law-2-review"})
+        roster = conformance.contract_facts(LAWS.replace("| driver |", "| worker |"))
+        self.assertEqual({k for k in facts if facts[k] != roster[k]}, {"roster"})
+        # law 1 ends where law 2 opens: its continuation line belongs to it
+        tail = conformance.contract_facts(LAWS.replace("absent CI", "missing CI"))
+        self.assertEqual({k for k in facts if facts[k] != tail[k]}, {"law-1-ci"})
+
+    def test_lock_round_trip_and_drift(self):
+        repo = make_repo(self.root / "r", CLEAN)
+        first = self.audit(repo)
+        relies = set(first["relies_on"])
+        self.assertTrue(
+            {"law-2-review", "law-10-merge", "law-9-tier", "roster"} <= relies
+        )
+        self.assertEqual({r for r, _ in self.rules(first)}, {"contract-lock-missing"})
+        lock = conformance.make_lock(LAWS, relies, AS_OF)
+        self.assertEqual(
+            set(lock["facts"]), relies & set(conformance.contract_facts(LAWS))
+        )
+        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+        self.assertEqual(self.rules(self.audit(repo)), set())
+        # a fact the repo does not rely on changing opens nothing
+        self.assertEqual(
+            self.rules(
+                self.audit(repo, LAWS.replace("Every gate loop", "Each gate loop"))
+            ),
+            set(),
+        )
+        drift = self.rules(
+            self.audit(repo, LAWS.replace("three minutes", "five minutes"))
+        )
+        self.assertEqual(drift, {("contract-drift", "changed: law-2-review")})
+        # a fact the repo newly relies on but the lock does not pin
+        lock["facts"].pop("roster")
+        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+        self.assertEqual(
+            self.rules(self.audit(repo)),
+            {("contract-drift", "relied on, not locked: roster")},
+        )
+        # without a contract the lock is only validated
+        plain = conformance.audit(repo, as_of=AS_OF, use_git=False)
+        self.assertEqual(self.rules(plain), set())
+
+    def test_invalid_lock_and_cli(self):
+        repo = make_repo(self.root / "r", CLEAN)
+        for text in (
+            "{",
+            json.dumps({"schema": "x", "facts": {}}),
+            json.dumps({"schema": conformance.LOCK_SCHEMA, "facts": {"roster": 1}}),
+        ):
+            (repo / conformance.LOCK_FILE).write_text(text, encoding="utf-8")
+            self.assertEqual(
+                {r for r, _ in self.rules(self.audit(repo))},
+                {"contract-lock-invalid"},
+                text,
+            )
+        laws = self.root / "laws.md"
+        laws.write_text(LAWS, encoding="utf-8")
+        (repo / conformance.LOCK_FILE).unlink()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = conformance.main(
+                [
+                    str(repo),
+                    "--contract",
+                    str(laws),
+                    "--print-lock",
+                    "--as-of",
+                    AS_OF.isoformat(),
+                    "--no-git",
+                ]
+            )
+        self.assertEqual(code, 0)
+        printed = json.loads(out.getvalue())
+        self.assertEqual(printed["schema"], conformance.LOCK_SCHEMA)
+        self.assertEqual(printed["locked"], AS_OF.isoformat())
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            self.assertEqual(
+                conformance.main([str(repo), "--print-lock", "--no-git"]), 2
+            )
+
+    def test_frozen_repositories_are_out_of_the_sweep(self):
+        for declared in ({"tier": 0}, {"tier": 2, "status": "frozen"}):
+            files = dict(DRIFTED)
+            files[".agent-harness/tier.json"] = json.dumps(declared)
+            report = conformance.audit(
+                make_repo(self.root / str(len(declared)), files),
+                as_of=AS_OF,
+                use_git=False,
+            )
+            self.assertTrue(report["frozen"])
+            self.assertEqual(report["findings"], [])
 
 
 class ConformanceMutationTests(unittest.TestCase):
