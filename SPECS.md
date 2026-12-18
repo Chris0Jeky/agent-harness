@@ -919,7 +919,7 @@ findings. Exit 0 clean, 1 findings, 2 not auditable (including an internal error
 | `agents-missing` | low | no root `AGENTS.md` |
 | `human-todo-untracked` | low | an open item in the declared human-action file with no inbox reference (`decisions/<id>.json`, `decision:<id>`, the rendered Owner inbox section) and no dated expiry |
 | `allow-invalid` / `allow-unused` | medium / low | a `.agent-harness/conformance-allow.json` entry with no rule, path glob, reason or ISO `decided` date; an entry that matched no finding (remove it) |
-| `local-restriction` | medium | a local rule tighter than the estate default with no dated owner decision (BLUEPRINT P14): a `gated`/`human-only` authority, a `delegation.json` that disables or narrows Muse or the local runtime below the defaults of claude-config `tools/delegation_policy.py` (a dropped or web-closed mode, `commit`/`trust_workspace` off, a lower ceiling or effort; Grok is parked, so closing it restates the estate), or a merge aging floor above three minutes. A sentence of the declaration's `notes`, or the doc line, naming the owner and an ISO date excuses it |
+| `local-restriction` | medium | a local rule tighter than the estate default with no dated owner decision (BLUEPRINT P14): a `gated`/`human-only` authority, a `delegation.json` that disables or narrows Muse or the local runtime below the defaults of claude-config `tools/delegation_policy.py` (a dropped or web-closed mode, `commit`/`trust_workspace` off, a lower ceiling or effort, an added `repos_denied` entry; Grok is parked, so closing it restates the estate; `contributor_mode: false` refuses only the retired contributor models), or a merge aging floor above three minutes or any hours. One sentence of the declaration's `notes`, or the doc line, naming a positive owner act (decision, direction, approval, pick ...) and a valid ISO date excuses it; "no owner decision as of D" and "awaiting owner approval" do not. A tier declaration is frozen only when every declaration present says so |
 | `muse-rationale` | low | a living line that restricts Muse for Contributor/training mode (Muse is allowed like any provider; Ember, Wonder and Wonder Full have no Contributor mode; the Spark contributor is retired: owner 2026-12-18); a line stating that fact, or the wrapper's `--contributor-mode off` flag, is none |
 | `fallback-marker` / `fallback-mode` | medium / high | a `# fallback:` (or `//`) line in code or config that is not `# fallback: <id> <fail-closed\|fail-open-alarm> - <why>`; a `fail-open-alarm` marker whose id or reason names money, payments, billing, trading, merge, deploy, permissions, secrets, tokens or credentials, which fail closed (BLUEPRINT P15) |
 | `contract-lock-invalid` / `contract-drift` / `contract-lock-missing` | medium / medium / low | see the contract lock below |
@@ -971,10 +971,12 @@ the estate laws that a repository relies on, so a contract change reaches only t
   - a tier declaration → `law-9-tier` and `tier-ladder`;
   - a delegation declaration → `roster`;
   - a human-action file → `law-5-human-todo`.
-- **Reading the lock.** Without `--contract` the lock is only validated (`contract-lock-invalid`). With
+- **Reading the lock.** A lock needs the schema, a string `contract`, an ISO `locked` date and string
+  hashes; a `--contract` file holding none of the facts is refused (exit 2). Without `--contract` the lock
+  is only validated (`contract-lock-invalid`). With
   `--contract <laws.md>` the audit reports:
   - `contract-drift` when a locked fact's hash changed, or when the repository relies on a fact the
-    lock does not pin;
+    contract has and the lock does not pin;
   - `contract-lock-missing` when the repository relies on facts and carries no lock.
 
   `--print-lock` prints the lock the repository should carry and writes nothing. The weekly sync writes

@@ -146,14 +146,23 @@ DRIFTED = {
         {
             "schema_version": 1,
             "muse": {"modes": [], "web": {"worker": False}, "max_effort": "high"},
+            "local": {
+                "modes": 0,
+                "max_workers": "two",
+                "repos_denied": ["hq-private", "x"],
+            },
             "grok": {"modes": []},
             "notes": "Muse is off here.",
         }
     ),
-    "agents/age.md": "Every PR head ages 10 minutes before merge (the owner's call).\n",
+    "agents/age.md": (
+        "Every PR head ages 10 minutes before merge (the owner's call).\n"
+        "PR heads age 1 hour before merge.\n"
+        "PR heads age 30 minutes before merge (see the owner FAQ, updated 2026-12-01).\n"
+    ),
     "agents/muse.md": "Never use Muse here: its contributor mode trains on our code.\n",
     "scripts/fallbacks.py": (
-        "# fallback: estop-read fail-open-alarm - merge proceeds when the estop file is gone\n"
+        "# fallback: merge_gate fail-open-alarm - proceed when the estop file is gone\n"
         "def a(): pass\n"
         "# fallback: cache-warm fail-open\n"
         "def b(): pass\n"
@@ -220,6 +229,8 @@ EXPECTED_DRIFTED = {
     ("merge-route", "package.json", 1, "high"),
     ("local-restriction", ".agent-harness/delegation.json", 0, "medium"),
     ("local-restriction", "agents/age.md", 1, "medium"),
+    ("local-restriction", "agents/age.md", 2, "medium"),
+    ("local-restriction", "agents/age.md", 3, "medium"),
     ("muse-rationale", "agents/muse.md", 1, "low"),
     ("fallback-mode", "scripts/fallbacks.py", 1, "high"),
     ("fallback-marker", "scripts/fallbacks.py", 3, "medium"),
@@ -384,6 +395,17 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertGreater(report["suppressed_prose_hits"]["dated"], 0)
         self.assertGreater(report["suppressed_prose_hits"]["negated"], 0)
+
+    def test_only_a_positive_dated_owner_act_excuses_a_restriction(self):
+        for notes, ok in (
+            ("Owner decision 2026-12-01: merges wait for the owner.", True),
+            ("The owner's pick 2026-11-19; options b.", True),
+            ("No owner decision as of 2026-12-18.", False),
+            ("Awaiting owner approval since 2026-12-18.", False),
+            ("Owner decision 2026-99-99.", False),
+            ("Owner decision; reviewed 2026-12-01.", False),
+        ):
+            self.assertEqual(conformance.owner_dated(notes), ok, notes)
 
     def test_merge_free_is_never_drift_but_an_unknown_authority_is_invalid(self):
         # A tighter authority stands only on a dated owner decision in notes (owner 2026-12-18).
@@ -613,9 +635,13 @@ MUTANTS = {
             )
         )(m._allow_matches),
     ),
-    "local: an owner decision without a date excuses": (
-        "OWNER_DATED",
-        lambda m: re.compile(r"\bowner\b", re.IGNORECASE),
+    "local: any mention of the owner excuses": (
+        "owner_dated",
+        lambda m: lambda text: "owner" in text.lower(),
+    ),
+    "local: an owner act with no date excuses": (
+        "OWNER_ACT",
+        lambda m: re.compile(r"\bowner\b", re.I),
     ),
     "local: delegation narrowing not read": (
         "_narrowings",
@@ -642,6 +668,10 @@ MUTANTS = {
     "muse: rationale not read": ("MUSE_TRAINING", lambda m: NEVER),
     "muse: the owner fact itself flagged": ("MUSE_FACT", lambda m: NEVER),
     "fallback: malformed markers pass": ("FALLBACK_LINE", lambda m: NEVER),
+    "fallback: an underscore id hides its domain": (
+        "FAIL_CLOSED_DOMAIN",
+        lambda m: re.compile(r"\bmerge\b(?!_)", re.I),
+    ),
     "fallback: fail-open on a money or merge path passes": (
         "FAIL_CLOSED_DOMAIN",
         lambda m: NEVER,
@@ -884,13 +914,21 @@ class ContractLockTests(unittest.TestCase):
             self.rules(self.audit(repo)),
             {("contract-drift", "relied on, not locked: roster")},
         )
+        # a fact the contract no longer has cannot be locked, so it is never drift
+        renamed = LAWS.replace("## Tier ladder", "## Tiers")
+        lock = conformance.make_lock(renamed, relies, AS_OF)
+        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+        self.assertEqual(self.rules(self.audit(repo, renamed)), set())
         # without a contract the lock is only validated
         plain = conformance.audit(repo, as_of=AS_OF, use_git=False)
         self.assertEqual(self.rules(plain), set())
 
     def test_invalid_lock_and_cli(self):
         repo = make_repo(self.root / "r", CLEAN)
+        good = conformance.make_lock(LAWS, {"roster"}, AS_OF)
         for text in (
+            json.dumps({**good, "contract": []}),
+            json.dumps({**good, "locked": {}}),
             "{",
             json.dumps({"schema": "x", "facts": {}}),
             json.dumps({"schema": conformance.LOCK_SCHEMA, "facts": {"roster": 1}}),
@@ -927,8 +965,31 @@ class ContractLockTests(unittest.TestCase):
             self.assertEqual(
                 conformance.main([str(repo), "--print-lock", "--no-git"]), 2
             )
+            readme = self.root / "README.md"
+            readme.write_text("# Not the laws\n", encoding="utf-8")
+            self.assertEqual(
+                conformance.main(
+                    [str(repo), "--contract", str(readme), "--print-lock"]
+                ),
+                2,
+            )
 
     def test_frozen_repositories_are_out_of_the_sweep(self):
+        # a live declaration beside a stale frozen one binds (law 9: the strictest wins)
+        for legacy, frozen in (
+            ({"tier": 0}, False),
+            ({"tier": 2, "status": []}, False),
+            ({"tier": False}, False),
+        ):
+            files = dict(DRIFTED)
+            files[".claude/tier.json"] = json.dumps(legacy)
+            report = conformance.audit(
+                make_repo(self.root / f"live{len(json.dumps(legacy))}", files),
+                as_of=AS_OF,
+                use_git=False,
+            )
+            self.assertEqual(report["frozen"], frozen, legacy)
+            self.assertTrue(report["findings"], legacy)
         for declared in ({"tier": 0}, {"tier": 2, "status": "frozen"}):
             files = dict(DRIFTED)
             files[".agent-harness/tier.json"] = json.dumps(declared)

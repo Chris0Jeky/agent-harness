@@ -498,10 +498,18 @@ INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
 # -- local rules, fallbacks and the contract lock (owner decisions 2026-12-18) -----------------
 # A local rule tighter than the estate default needs a dated owner decision beside it: one
 # sentence of the declaration's notes (or the doc line) naming the owner and an ISO date.
-OWNER_DATED = re.compile(
-    r"\bowner\b[^.;]*\b20\d\d-\d\d-\d\d\b|\b20\d\d-\d\d-\d\d\b[^.;]*\bowner\b",
+# A positive owner act in the sentence ("No owner decision as of ..." and "awaiting owner
+# approval" are the opposite), with a real ISO date.
+OWNER_ACT = re.compile(
+    r"\bowner(?:'s)?\s+(?:decision|direction|decided|directed|approved|approval|confirmed|"
+    r"ratified|chose|picked|pick|asked|said)\b",
     re.IGNORECASE,
 )
+OWNER_DENIED = re.compile(
+    r"\b(?:no|not|awaiting|pending|without|unless|needs?|until)\b[^.;]{0,30}\bowner\b",
+    re.IGNORECASE,
+)
+SENTENCE_END = re.compile(r"(?<!\d)[.;](?!\d)")
 DELEGATION_FILE = ".agent-harness/delegation.json"
 EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
 # The estate admits these runtimes with these defaults (claude-config tools/delegation_policy.py;
@@ -524,12 +532,13 @@ DELEGATION_DEFAULTS = {
         "max_timeout_seconds": 900,
         "max_workers": 1,
         "max_inline_chars": 70000,
+        "repos_denied": ("hq-private",),
     },
 }
 # A merge aging floor longer than the estate's three minutes tightens law 2f.
 LONG_AGING = re.compile(
     r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b[^,;.]{0,20}?"
-    r"\b(?:[4-9]|[1-9]\d+)[- ]?(?:min(?:ute)?s?|h(?:ours?|rs?)?)\b",
+    r"\b(?:(?:[4-9]|[1-9]\d+)[- ]?min(?:ute)?s?|(?:an|[1-9]\d*)[- ]?h(?:ours?|rs?)?)\b",
     re.IGNORECASE,
 )
 # Owner fact 2026-12-18: Muse is allowed like any provider; Ember, Wonder and Wonder Full have no
@@ -559,8 +568,8 @@ FALLBACK_MARKER = re.compile(
 # Money, merge, deploy, permissions and secrets fail closed; everything else may fail open with
 # an alarm.
 FAIL_CLOSED_DOMAIN = re.compile(
-    r"\b(?:money|payments?|billing|trad(?:e|es|ing)|merg(?:e|es|ing)|deploy\w*|permissions?|"
-    r"secrets?|tokens?|credentials?)\b",
+    r"(?<![a-z])(?:money|payments?|billing|trad(?:e|es|ing)|merg(?:e|es|ing)|deploy\w*|"
+    r"permissions?|secrets?|tokens?|credentials?)(?![a-z])",
     re.IGNORECASE,
 )
 FROZEN_STATUS = frozenset({"frozen", "tombstone"})
@@ -590,7 +599,7 @@ FACT_TOPICS = {
     ),
     "roster": re.compile(
         r"\b(?:opus|sonnet|haiku|fable|sol|astra|terra|muse|ember|wonder|gemini|deepseek|"
-        r"mistral|codex)\b",
+        r"mistral|codex|opencode|glm|grok|vibe|qwen)\b",
         re.IGNORECASE,
     ),
 }
@@ -601,9 +610,19 @@ FACT_FILES = {
 }
 
 
+def owner_dated(text: str) -> bool:
+    """One sentence naming a positive owner act and a valid ISO date."""
+    for sentence in SENTENCE_END.split(text):
+        if not OWNER_ACT.search(sentence) or OWNER_DENIED.search(sentence):
+            continue
+        if any(_iso_date(found.group()) for found in ISO_DATE.finditer(sentence)):
+            return True
+    return False
+
+
 def _owner_dated(data: dict) -> bool:
     notes = data.get("notes")
-    return isinstance(notes, str) and bool(OWNER_DATED.search(notes))
+    return isinstance(notes, str) and owner_dated(notes)
 
 
 def _narrowings(runtime: str, declared, defaults: dict) -> list[str]:
@@ -617,7 +636,11 @@ def _narrowings(runtime: str, declared, defaults: dict) -> list[str]:
         value = declared.get(key)
         if value is None:
             continue
-        if key == "modes" and isinstance(value, list):
+        if key == "repos_denied" and isinstance(value, list):
+            found += [
+                f"{runtime}.repos_denied adds {r}" for r in value if r not in default
+            ]
+        elif key == "modes" and isinstance(value, list):
             found += [f"{runtime}.modes drops {m}" for m in default if m not in value]
         elif key == "web":
             closed = (
@@ -638,7 +661,7 @@ def _narrowings(runtime: str, declared, defaults: dict) -> list[str]:
                 default
             ):
                 found.append(f"{runtime}.max_effort {value} below {default}")
-        elif type(value) is int and value < default:
+        elif type(value) is int and type(default) is int and value < default:
             found.append(f"{runtime}.{key} {value} below {default}")
     return found
 
@@ -1085,7 +1108,7 @@ class Audit:
 
     def _long_aging(self, rel, number, line):
         found = LONG_AGING.search(line)
-        if found and REVIEW_CONTEXT.search(line) and not OWNER_DATED.search(line):
+        if found and REVIEW_CONTEXT.search(line) and not owner_dated(line):
             self.add(
                 "local-restriction",
                 rel,
@@ -1498,6 +1521,8 @@ def _check_lock(run: "Audit", contract_text: str | None) -> None:
         or lock.get("schema") != LOCK_SCHEMA
         or not isinstance(facts, dict)
         or not all(isinstance(v, str) for v in facts.values())
+        or not isinstance(lock.get("contract"), str)
+        or not _iso_date(lock.get("locked"))
     ):
         run.add(
             "contract-lock-invalid",
@@ -1513,7 +1538,7 @@ def _check_lock(run: "Audit", contract_text: str | None) -> None:
     changed = sorted(
         fact for fact, digest in facts.items() if current.get(fact) != digest
     )
-    unpinned = sorted(run.topics - set(facts))
+    unpinned = sorted((run.topics & set(current)) - set(facts))
     if changed or unpinned:
         run.add(
             "contract-drift",
@@ -1528,16 +1553,26 @@ def _check_lock(run: "Audit", contract_text: str | None) -> None:
 
 
 def _frozen(root: Path) -> bool:
+    """Frozen only when every tier declaration present says so: the strictest one binds (law 9)."""
+    verdicts = []
     for rel in TIER_FILES:
+        if not (root / rel).is_file():
+            continue
         try:
             data = json.loads(read_text(root / rel) or "")
         except ValueError:
-            continue
-        if isinstance(data, dict) and (
-            data.get("tier") == 0 or data.get("status") in FROZEN_STATUS
-        ):
-            return True
-    return False
+            return False  # an unreadable declaration is audited, never skipped
+        verdicts.append(
+            isinstance(data, dict)
+            and (
+                (type(data.get("tier")) is int and data["tier"] == 0)
+                or (
+                    isinstance(data.get("status"), str)
+                    and data["status"] in FROZEN_STATUS
+                )
+            )
+        )
+    return bool(verdicts) and all(verdicts)
 
 
 def audit(
@@ -1663,6 +1698,10 @@ def main(argv=None) -> int:
             contract_text = read_text(args.contract)
             if contract_text is None:
                 raise AuditError(f"{args.contract} is not readable")
+            if not contract_facts(contract_text):
+                raise AuditError(
+                    f"{args.contract} holds none of the estate laws' facts"
+                )
         elif args.print_lock:
             raise AuditError("--print-lock needs --contract")
         report = audit(
