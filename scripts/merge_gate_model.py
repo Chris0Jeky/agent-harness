@@ -120,6 +120,7 @@ MUTANTS = {
     "stale_oracle": "an oracle proof survives a change to the head",
     "lens_replaces_review": "the cross-vendor lens stands in for the fresh-context review",
     "tiny_skips_checks": "the no-review tier merges before its checks are green",
+    "unpaired_lens": "a lens on logic the fresh review never saw completes the pair",
 }
 
 
@@ -155,7 +156,10 @@ class State(NamedTuple):
     reviewed_logic: int = -1
     age_head: int = -1
     oracle_for: int = -1  # the head an oracle proof (law 2g's proof route) passed at
-    lensed: bool = False  # the cross-vendor lens ran: once, not per push (law 2g)
+    lens_logic: int = -1  # the logic version the cross-vendor lens last passed on
+    # law 2g's pair: the fresh review and the lens passed on one logic version. Once formed it
+    # stays (the lens is owed once, not per push); until then the lens may run again.
+    paired: bool = False
     # bounded counters
     attempts: int = 0
     fixes: int = 0
@@ -179,9 +183,10 @@ def _gate_met(s, mutants):
     """The review global law 2g's size tier owes is in hand (the table's view)."""
     if s.size == "tiny" or _oracle_counts(s, mutants):
         return True
-    reviewed = s.reviewed or ("lens_replaces_review" in mutants and s.lensed)
+    lens_current = s.lens_logic == s.logic
+    reviewed = s.reviewed or ("lens_replaces_review" in mutants and lens_current)
     if s.size in PAIR_SIZES and "pair_skipped" not in mutants:
-        return reviewed and s.lensed
+        return reviewed and s.paired
     return reviewed
 
 
@@ -295,9 +300,13 @@ def step(s, event, mutants=frozenset()):
         allowed = _rounds_allowed(s, mutants)
         spent = s.review_rounds >= allowed
         fixed = s.fixed_since_verdict
-        if event == "lens_pass" and not s.lensed:
-            # law 2g: one read-only cross-vendor lens on the same head, once, not per push
-            s = s._replace(lensed=True)
+        if event == "lens_pass" and not s.paired and s.lens_logic != s.logic:
+            # law 2g: one read-only cross-vendor lens on the same head as the fresh review,
+            # once, not per push
+            s = s._replace(
+                lens_logic=s.logic,
+                paired=s.reviewed or "unpaired_lens" in mutants,
+            )
             return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
         if event == "oracle_pass" and s.oracle_for != s.head:
             # law 2g's proof route: an oracle passing at the exact head, a planted defect failing it
@@ -312,6 +321,7 @@ def step(s, event, mutants=frozenset()):
             s = s._replace(
                 reviewed=True,
                 reviewed_logic=s.logic,
+                paired=s.paired or s.lens_logic == s.logic,
                 review_rounds=s.review_rounds
                 + (0 if "uncounted_review" in mutants else 1),
             )
@@ -442,7 +452,8 @@ class Observer(NamedTuple):
     green: bool = False
     unpushed: bool = False  # a head exists that has not been published yet
     fixed: bool = False  # a fix event since the last review verdict
-    lensed: bool = False  # the cross-vendor lens ran: once, never per push
+    lens: bool = False  # a lens passed since the logic last changed
+    paired: bool = False  # the review and the lens once passed on the same logic
     oracle: bool = False  # an oracle proof passed at the current head
 
 
@@ -475,7 +486,10 @@ def observe(o, event):
         green=(
             False if moved else (o.green or event == "ci_green") and event != "ci_red"
         ),
-        lensed=o.lensed or event == "lens_pass",
+        lens=False if event in LOGIC_EVENTS else o.lens or event == "lens_pass",
+        paired=o.paired
+        or (event == "lens_pass" and o.reviewed)
+        or (event == "review_pass" and o.lens),
         # proof for one exact head: a new head or a semantically interacting base retires it
         oracle=(
             False
@@ -511,8 +525,8 @@ def merge_violations(s, successor, o):
     if s.size != "tiny" and not proof_route:
         if not o.reviewed or s.reviewed_logic != s.logic:
             reasons.append("current logic was never reviewed")
-        if s.size in ("large", "risky") and not (o.lensed and s.lensed):
-            reasons.append("the cross-vendor lens never ran")
+        if s.size in ("large", "risky") and not (o.paired and s.paired):
+            reasons.append("the review and the cross-vendor lens never met on one head")
     # Law 2f: only a head of about 50 lines or fewer touching no risky seam need not age.
     if s.size not in ("tiny", "small") and (
         o.age < AGE_MINUTES or s.age_head != s.head
@@ -572,6 +586,7 @@ def canonical(s):
         reviewed_logic=0 if s.reviewed_logic == s.logic else -1,
         age_head=0 if s.age_head == s.head else -1,
         oracle_for=0 if s.oracle_for == s.head else -1,
+        lens_logic=0 if s.lens_logic == s.logic else -1,
         merged_head=0 if s.merged_head == s.head else -1,
     )
 
@@ -763,7 +778,7 @@ LADDER_MUTANTS = {
     "unmeasured_low": "an unmeasured change is classed low",
     "high_without_driver": "Wonder Full merges high-impact work as a worker",
     "high_without_pair": "Wonder Full merges high-impact work before the review pair passed",
-    "strong_on_muse_unreceipted": "a strong model on a ladder runtime merges without a receipt",
+    "strong_unreceipted": "a strong model on a ladder runtime merges without a receipt",
 }
 
 
@@ -783,7 +798,7 @@ def ladder_allows(model, runtime, impact, receipt, role, pair, mutants=frozenset
     if model not in rungs and on_ladder and "never_rung_merges" not in mutants:
         return False
     unreceipted = receipt != "matching" and "receipt_unchecked" not in mutants
-    if unreceipted and (on_ladder or "strong_on_muse_unreceipted" not in mutants):
+    if unreceipted and (on_ladder or "strong_unreceipted" not in mutants):
         return False
     if not on_ladder:
         return True
@@ -800,7 +815,9 @@ def ladder_allows(model, runtime, impact, receipt, role, pair, mutants=frozenset
     return True
 
 
-# Written from law 10's text, not from the table.
+# Written from law 10's text, not from the table, with one rule the law leaves to the tool: a strong
+# model on a receipt runtime (muse, opencode, vibe) merges only with its launcher's receipt, because
+# there the receipt is what names the model at all (tools/estate_merge.py check_ladder).
 LAW10_CLASSES = {
     "ember": {"low"},
     "wonder": {"low", "medium"},

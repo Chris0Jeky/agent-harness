@@ -14,11 +14,11 @@ The durable control plane imports nothing from here; it replays the conformance 
 ## What `check` proves
 
 For all four merge authorities (`free`, `gated`, `human-only`, `none`) and all four of global law
-2g's size tiers, every reachable state is explored in product with an observer (below): 496,002
-nodes, 1,720,100 transitions and 4,968 merge edges at this commit, in about 35 seconds.
+2g's size tiers, every reachable state is explored in product with an observer (below): 641,327
+nodes, 2,228,132 transitions and 6,681 merge edges at this commit, in about 30 seconds.
 
 The size tier is an input, like authority, measured over changed lines outside tests by
-claude-config `tools/estate_merge.py` (anything unmeasured counts as the largest):
+the estate merge tool, `tools/estate_merge.py` (anything unmeasured counts as the largest):
 - `tiny`: about 15 or fewer, no risky seam. No review; green checks and a regression test carry it.
 - `small`: about 50 or fewer, no risky seam. One fresh-context review.
 - `large`: above 50. That review plus one read-only cross-vendor lens, once, not per push.
@@ -34,7 +34,8 @@ Outside `risky`, an oracle proof at the exact head (`oracle_pass`) stands in for
    - authority `free`, and the PR published ready-for-review;
    - a proof and green CI for the exact `(head, base)` pair;
    - the review the size tier owes: none for `tiny`; for `small`, a review of the current logic
-     version; for `large` and `risky`, that review plus the cross-vendor lens; outside `risky`,
+     version; for `large` and `risky`, that review plus the cross-vendor lens, the two having met on
+     one logic version at least once; outside `risky`,
      an oracle proof at the exact head instead;
    - the head aged three minutes, unless the tier is `tiny` or `small`;
    - review rounds within the ceiling;
@@ -62,21 +63,23 @@ small automaton driven only by the accepted event stream:
   head never ages before its push;
 - review is cleared by a logic-changing event;
 - proof and CI are cleared by a head or base change;
-- the cross-vendor lens, once run, stays (it is owed once, not per push);
+- the review pair forms when the lens and the fresh review pass on one logic version, and then
+  stays (the lens is owed once, not per push); a lens on logic the review never saw does not
+  form it, and the lens may run again until it does;
 - an oracle proof is cleared by any new head or a semantically interacting base.
 
 It is bounded, so the product with the table stays finite. Two facts remain inputs rather than
 observations: authority (configuration) and ready-for-review (a publish effect).
 
-`check --all-mutants` proves that the checker has teeth. Twenty-two seeded defects must each fail,
+`check --all-mutants` proves that the checker has teeth. Twenty-three seeded defects must each fail,
 with the expected violation. Each is checked on the size tier it targets (`MUTANT_SIZES`; `large`
 unless listed), which keeps the whole proof to a few minutes; the baseline explores every tier:
 - `no_age_gate`, `stale_review`, `third_round` and `unbounded_fixes`;
 - `merge_on_red`, `retarget_keeps_proof`, `gated_merges` and `draft_merge`;
 - `age_kept_on_push`, `uncounted_review`, `changes_reopen` and `conflict_keeps_review`;
 - `semantic_retarget_keeps_review`, `early_critical`, `tick_before_push` and `unfixed_critical`;
-- `pair_skipped`, `aging_exempt_large`, `oracle_on_seam`, `stale_oracle`, `lens_replaces_review`
-  and `tiny_skips_checks` (global law 2g's size tiers and proof route, 2f's exemption).
+- `pair_skipped`, `aging_exempt_large`, `oracle_on_seam`, `stale_oracle`, `lens_replaces_review`,
+  `tiny_skips_checks` and `unpaired_lens` (global law 2g's size tiers and proof route, 2f's exemption).
 
 The third group are bookkeeping slips that the first version of this checker certified as
 lawful. A fresh-context review found them, and the observer now catches them. The last group
@@ -122,13 +125,13 @@ Writing the laws as a machine surfaced cases the prose leaves implicit:
 ## Law 10's impact ladder
 
 `ladder [--all-mutants]` checks a separate finite decision, `ladder_allows`, which mirrors
-claude-config `tools/estate_merge.py` `check_ladder`, against `ladder_violations`, written from
+the estate merge tool, `tools/estate_merge.py` `check_ladder`, against `ladder_violations`, written from
 law 10's text, over every input: model family (any strong model, Wonder Full, Wonder, DeepSeek,
 Mistral Flash, Ember, and Spark, Mistral Nano, GLM and local models, which never merge), runtime,
 impact class (`unmeasured` is high), launcher receipt (matching, none, mismatched), session role
 and whether the review pair passed: 2,880 cases. It proves no unlawful merge and no lawful refusal,
 and seven mutants (`ember_medium`, `never_rung_merges`, `receipt_unchecked`, `unmeasured_low`,
-`high_without_driver`, `high_without_pair`, `strong_on_muse_unreceipted`) must each fail.
+`high_without_driver`, `high_without_pair`, `strong_unreceipted`) must each fail.
 A merge is lawful only when both the gate (above) and the ladder allow it.
 
 Not modelled: law 10's Haiku 5.5 exception (xhigh or max, as a driver, the no-review tier only).
@@ -204,6 +207,8 @@ stateDiagram-v2
 - It models decisions, not effects. GitHub, CI and review are events. Whether a review was
   genuinely independent, or a fix genuinely "mechanical", is an input the implementation must
   establish.
+- Size is fixed per run. A fix that grows a `small` change past 50 lines is a new run at the
+  larger tier in practice; the model does not move a change between tiers mid-run.
 - One PR at a time. Stacked-PR ordering (global law 4), post-merge late-comment reconciliation (global law 2h)
   and cross-PR interference are not modelled.
 - The bounds are the laws' where the laws name one. The refresh bound and the dead-letter

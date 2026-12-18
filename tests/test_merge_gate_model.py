@@ -80,6 +80,7 @@ class ExhaustiveTests(unittest.TestCase):
             "unfixed_critical": ("illegal_merge", "review rounds"),
             # global law 2g's size tiers and proof route, 2f's aging exemption
             "pair_skipped": ("illegal_merge", "lens"),
+            "unpaired_lens": ("illegal_merge", "lens"),
             "aging_exempt_large": ("illegal_merge", "aged"),
             "oracle_on_seam": ("illegal_merge", "reviewed"),
             "stale_oracle": ("illegal_merge", "reviewed"),
@@ -339,8 +340,20 @@ class SizeTierTests(unittest.TestCase):
         self.assertFalse(enabled(state, "evaluate"))
         # the lens runs once, not per push: a logic fix owes only the fresh review again
         state = run(HAPPY[:-1] + ["ci_red", "fix_logic", "proof_pass", "publish"])
-        self.assertEqual((state.phase, state.lensed), ("Review", True))
+        self.assertEqual((state.phase, state.paired), ("Review", True))
         self.assertEqual(model.step(state, "review_pass").phase, "AgeGate")
+
+    def test_the_pair_forms_on_one_head(self):
+        # a lens on logic the fresh review never saw does not complete the pair (#601 lens)
+        state = run(
+            BUILT
+            + ["lens_pass", "ci_red", "fix_logic", "proof_pass", "publish"]
+            + ["review_pass", "ci_green"],
+            size="risky",
+        )
+        self.assertEqual((state.phase, state.paired), ("Review", False))
+        state = model.step(state, "lens_pass")  # the lens may run again until it pairs
+        self.assertEqual((state.phase, state.paired), ("AgeGate", True))
 
     def test_the_proof_route_stands_in_outside_a_seam_for_one_exact_head(self):
         state = run(BUILT + ["oracle_pass"])
