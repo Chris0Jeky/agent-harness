@@ -100,7 +100,10 @@ DRIFTED = {
     # a nested fence: the inner ```sh opens nothing and the outer closer ends it
     "\n````md\n```sh\n```\n# History\n````\n\nRun gh pr merge 8.\n",
     # Reviewed exceptions: one used, one unused, one with no reason.
-    ".github/workflows/sync.yml": 'run: gh pr merge "$N" --merge --match-head-commit "$H"\n',
+    # The match sits past the 200-character excerpt: the allow file matches the whole line.
+    ".github/workflows/sync.yml": "run: "
+    + "echo sync; " * 20
+    + 'gh pr merge "$N" --merge --match-head-commit "$H"\n',
     # Written over several lines, the allow file quotes the route it covers: never a finding.
     ".agent-harness/conformance-allow.json": json.dumps(
         {
@@ -522,12 +525,12 @@ MUTANTS = {
     ),
     "allow: path glob ignored": (
         "_allow_matches",
-        lambda m: lambda entry, finding: entry["rule"] == finding["rule"]
-        and (entry.get("match") is None or entry["match"] in finding["excerpt"]),
+        lambda m: lambda entry, finding, line: entry["rule"] == finding["rule"]
+        and (entry.get("match") is None or entry["match"] in line),
     ),
     "allow: match substring ignored": (
         "_allow_matches",
-        lambda m: lambda entry, finding: entry["rule"] == finding["rule"]
+        lambda m: lambda entry, finding, line: entry["rule"] == finding["rule"]
         and fnmatch.fnmatchcase(finding["path"], entry["path"]),
     ),
     "allow: reason not required": (
@@ -535,6 +538,15 @@ MUTANTS = {
         lambda m: ("rule", "path", "decided"),
     ),
     "allow: decision date not checked": ("_iso_date", lambda m: lambda value: True),
+    "allow: match read from the truncated excerpt": (
+        "_allow_matches",
+        # make() runs before the patch lands, so m._allow_matches is still the original
+        lambda m: (
+            lambda original: lambda entry, finding, line: original(
+                entry, finding, finding["excerpt"]
+            )
+        )(m._allow_matches),
+    ),
     "allow: unused entries not reported": (
         "_report_unused",
         lambda m: lambda run, entries, used: None,

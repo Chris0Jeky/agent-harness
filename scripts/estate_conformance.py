@@ -323,6 +323,7 @@ SETEXT = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 CLOSES_ON_ANY_HEADING = frozenset({"prohibition"})
 ALLOW_FILE = ".agent-harness/conformance-allow.json"
 ALLOW_REQUIRED = ("rule", "path", "reason", "decided")
+EXCERPT_CHARS = 200
 # The audit's own inputs quote the routes they cover: never findings themselves.
 SELF_FILES = (ALLOW_FILE,)
 # A route a product doc only describes is reported low; scripts and agent surfaces keep high.
@@ -621,6 +622,8 @@ class Audit:
         self.stale_days = stale_days
         self.reviewed_since = reviewed_since
         self.findings: list[dict] = []
+        # each finding's whole source line, by identity: an allow entry matches it, not the excerpt
+        self.lines: dict[int, str] = {}
         self.suppressed = {"dated": 0, "negated": 0, "section": 0}
         self.human_todo_path = "HUMAN_TODO.md"
         self.context = ""
@@ -642,17 +645,17 @@ class Audit:
                 detail
                 + " (a product doc: confirm it instructs an agent, not describes a route)",
             )
-        self.findings.append(
-            {
-                "rule": rule,
-                "severity": severity,
-                "surface": surface,
-                "path": rel,
-                "line": line,
-                "excerpt": excerpt.strip()[:200],
-                "detail": detail,
-            }
-        )
+        finding = {
+            "rule": rule,
+            "severity": severity,
+            "surface": surface,
+            "path": rel,
+            "line": line,
+            "excerpt": excerpt.strip()[:EXCERPT_CHARS],
+            "detail": detail,
+        }
+        self.findings.append(finding)
+        self.lines[id(finding)] = excerpt.strip()
 
     # -- files ------------------------------------------------------------------------------
     def scan_file(self, rel: str, text: str) -> None:
@@ -1111,11 +1114,11 @@ def _allow_entries(run: "Audit") -> list[tuple[int, dict]]:
     return valid
 
 
-def _allow_matches(entry: dict, finding: dict) -> bool:
+def _allow_matches(entry: dict, finding: dict, line: str) -> bool:
     return (
         entry["rule"] == finding["rule"]
         and fnmatch.fnmatchcase(finding["path"], entry["path"])
-        and (entry.get("match") is None or entry["match"] in finding["excerpt"])
+        and (entry.get("match") is None or entry["match"] in line)
     )
 
 
@@ -1139,7 +1142,14 @@ def _apply_allow(run: "Audit") -> list[dict]:
     for finding in run.findings:
         hit = None
         if not finding["rule"].startswith("allow-"):
-            hit = next((e for e in entries if _allow_matches(e[1], finding)), None)
+            hit = next(
+                (
+                    e
+                    for e in entries
+                    if _allow_matches(e[1], finding, run.lines.get(id(finding), ""))
+                ),
+                None,
+            )
         if hit is None:
             kept.append(finding)
             continue
