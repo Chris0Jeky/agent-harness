@@ -80,7 +80,10 @@ scheduled consumer degrades into noise (314/314 failure-ledger entries unclassif
 
 Push/merge autonomy is a written per-repo setting
 in `.agent-harness/tier.json` — the same developer currently runs opposite git postures in different repos,
-discoverable only by tripping hooks.
+discoverable only by tripping hooks. Which model may merge which change is declared the same way:
+global law 10's impact ladder classes a change from its paths and seams, never from the model's
+word (unmeasured is high), and a ladder model merges only with its launcher's receipt, through
+`tools/estate_merge.py` (executable spec: `scripts/merge_gate_model.py ladder`).
 
 ### P9. Tracked-issue-or-it-doesn't-exist
 
@@ -115,8 +118,8 @@ rounds-used scoreboard described in §9; this is not a new review gate.
 
 **Tiers add verification, never permission.** Every tier ships autonomously on its own
 authority behind global law 2's risk-calibrated gate (green proving checks; a clean connector
-outcome for documentation-only or very-low-risk work, otherwise one fresh-context adversarial
-review); what rises with blast radius is the extra verification — a second distinct lens for
+outcome for documentation-only or very-low-risk work, otherwise the review global law 2g's size
+tiers set or its oracle proof route, merged through `tools/estate_merge.py`); what rises with blast radius is the extra verification — a second distinct lens for
 genuinely high-risk work at T3, the full declared gate at T4. A tier is never a reason to wait, ask, or leave finished
 work unmerged — within the repo's declared authority: `.agent-harness/tier.json` binds over
 these defaults, and `merge: gated`/`human-only` means exactly that at any tier.
@@ -213,8 +216,16 @@ Everything in T2, plus:
 - **Bounded review pipeline** (global law 2; the `review-and-ship` skill is the concrete home):
   ONE review round — publish ready-for-review (marking ready triggers the Codex connector; do not
   post a routine `@codex review`), post findings on the PR. A clean connector outcome is the whole
-  gate only for documentation-only or very-low-risk work; other changes need one fresh-context
-  adversarial review, and a clean one (zero findings) satisfies the round. Then one severity-bar triage: only confirmed CRITICAL/HIGH
+  gate only for documentation-only or very-low-risk work; other changes get what global law 2g's
+  size tiers set, counted in changed lines outside tests (about 15 or fewer with green checks and
+  a regression test: no review; up to about 50: one fresh-context adversarial review; above that,
+  and on a security boundary, merge authority, the deny floor, a law or a gate at any size: that
+  review plus one read-only cross-vendor lens, once, not per push), or meet its oracle proof route
+  outside a pair-keeping seam; a clean result (zero findings) satisfies the round. Aging is global
+  law 2f's: three minutes per pushed head, waived for about 50 lines or fewer touching no risky
+  seam. `tools/estate_merge.py` measures size and seams and performs the merge.
+  `scripts/merge_gate_model.py` is the executable model of this gate (contract:
+  `docs/evals/MERGE_GATE_MODEL.md`). Then one severity-bar triage: only confirmed CRITICAL/HIGH
   defects earn fix commits, and everything else becomes a tracked issue or a one-line decline
   on the thread. Severity is judged by the finding's content, never the reviewer's label — a
   bot's P0/P1 meets the bar exactly when it names a confirmed correctness, security, or
@@ -243,7 +254,8 @@ Everything in T3, plus:
   `tier.json` or AGENTS.md may tighten it): 2 independent adversarial reviews — at least one from the
   toolset-restricted no-Bash/no-Write reviewer agent — + green CI + the requested bot review
   triaged once by the severity bar (bots caught real bugs self-review missed 3+ recorded
-  times) + never `--delete-branch` a stacked base. T4 raises how many independent eyes the
+  times) + never `--delete-branch` a stacked base, merged through `tools/estate_merge.py` like
+  every tier (never squash). T4 raises how many independent eyes the
   single review round gets, never how many rounds run — global law 11's ceiling binds here too.
   Sweep-then-push for large PRs: one multi-agent sweep, one push — never round-per-push cycles.
 - **Blocking diff-scoped gitleaks** in the required lane (pr-mode never reds on legacy).
@@ -445,8 +457,10 @@ definition (`~/.claude/agents/gardener.md` — the one canonical path this doc s
 pinned to a cheap model through three separate prose bans.
 
 - **Default-up rule**: when unsure whether a task needs judgment, use the stronger model.
-- **Hard rails**: a weak model never merges, never edits canonical docs or the deny floor,
-  never approves its own tier's gates. Pinned via `model:` in an agent definition —
+- **Hard rails**: a model merges only on global law 10's impact ladder (within its rung, with
+  its launcher's receipt where the ladder asks for one, through `tools/estate_merge.py`; the
+  models the ladder bars never merge); a weak model never edits canonical docs or the deny floor
+  and never approves its own tier's gates. Pinned via `model:` in an agent definition —
   `~/.claude/agents/*.md` globally, `.claude/agents/*.md` per repo (walls, with
   `tests/check-agent-models.ps1` in the config repo asserting no definition pins a banned model;
   that script is the authority on the banned set) + the routing table in global CLAUDE.md
