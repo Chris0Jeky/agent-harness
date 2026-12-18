@@ -952,6 +952,16 @@ table proves each rule and each exclusion bites (`tests/test_estate_conformance.
 The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`,
 and the delegation defaults follow `tools/delegation_policy.py`; a change there updates them together.
 
+**The sweep.** `scripts/estate_sweep.py [--registry <estate.json>] [--repo ID=PATH]... [--skip ID]...
+[--out DIR] [--as-of D] [--jobs N]` runs the audit over many repositories. For each one it asks the remote
+for its default-branch commit, fetches that commit's objects without moving a ref, writes the auditable
+files to a temporary folder and audits them there, so a stale or dirty checkout is neither read nor changed.
+It writes `<out>/<as-of>.json` (`estate-sweep/1`, default `~/.estate/conformance`) with every finding and,
+against the newest earlier report that audited the same repository, what is `new` and `resolved` (a moved
+line is neither). A repository that could not be audited is `failed`, never clean. Exit 0 all audited, 1
+some failed, 2 none audited. It opens no PR and calls no GitHub API: the weekly session that runs it does
+that, through the normal review and merge gate.
+
 ## §10 Gardener spec
 
 - Invocation: a Claude Code scheduled routine configured with the default-tier model at the base
