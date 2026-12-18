@@ -9,14 +9,23 @@ instead of re-deriving the laws from prose.
 ``model_check`` (CLI: ``check``) explores every reachable state for every merge authority and proves:
 
 - no merge unless an INDEPENDENT spec holds: authority ``free``, published
-  ready-for-review, proof and green CI for the exact (head, base) pair, a
-  review of the current logic, the head aged three minutes, review rounds
+  ready-for-review, proof and green CI for the exact (head, base) pair, the
+  review global law 2g's size tier owes (none for a tiny change; one
+  fresh-context review of the current logic for a small one; that review
+  plus a cross-vendor lens above, or for a pair-keeping seam at any size;
+  an oracle proof at the exact head standing in for either outside a seam),
+  the head aged three minutes unless law 2f exempts its size, review rounds
   within the ceiling, and the merged SHA equal to the head;
 - review rounds never exceed two, plus the single reopen global law 2d grants a new
   CRITICAL introduced by fixes;
 - every counter stays within its bound;
 - no cycle through non-terminal states (only state-preserving no-ops repeat);
 - every reachable state can still reach a terminal or owner-decision state.
+
+Every size tier is explored. Global law 10's impact ladder (who may merge which
+impact class, with which launcher receipt) is a separate finite decision,
+``ladder_allows``, checked against its own independent spec by ``ladder_check``
+(CLI: ``ladder``); a merge edge is lawful only when both hold.
 
 The spec does not trust the table's bookkeeping: an event-driven observer
 automaton, run in product with the table, re-derives review rounds, CRITICAL
@@ -40,6 +49,18 @@ MAX_REVIEW_ROUNDS = 2  # global law 2d
 AGE_MINUTES = 3  # global law 2f
 
 AUTHORITIES = ("free", "gated", "human-only", "none")
+# Global law 2g's size tiers, measured over changed lines outside tests (claude-config
+# tools/estate_merge.py measures it; anything unmeasured is treated as the largest tier):
+#   tiny  - about 15 lines or fewer, no risky seam: no review, green proving checks and a
+#           regression test (the model's proof) carry it;
+#   small - about 50 or fewer, no risky seam: one fresh-context review;
+#   large - above 50: the fresh-context review plus one cross-vendor lens;
+#   risky - a pair-keeping seam (security boundary, merge authority, deny floor, law, gate)
+#           at any size: the pair, and the proof route never stands in.
+# Law 2f: a head of 50 or fewer lines that touches no risky seam need not age.
+SIZES = ("tiny", "small", "large", "risky")
+PAIR_SIZES = frozenset({"large", "risky"})
+AGING_EXEMPT = frozenset({"tiny", "small"})
 TERMINAL = frozenset({"Closed", "Parked", "DeadLetter"})
 WAITING_ON_OWNER = frozenset({"OwnerBlocked"})
 PUBLISHED_PHASES = frozenset({"Review", "AgeGate", "MergeReady"})
@@ -65,6 +86,8 @@ EVENTS = (
     "refresh_merge",
     "refresh_conflict",
     "retarget_semantic",
+    "lens_pass",
+    "oracle_pass",
     "evaluate",
     "merge",
     "postmerge_start",
@@ -91,12 +114,29 @@ MUTANTS = {
     "early_critical": "a CRITICAL in the first round opens the reopen allowance",
     "unfixed_critical": "a CRITICAL on a round with no fix since the last verdict reopens",
     "tick_before_push": "a new head ages from its creation, before it is pushed",
+    "pair_skipped": "a change above the small tier merges on the fresh review alone",
+    "aging_exempt_large": "the aging exemption reaches a change above the small tier",
+    "oracle_on_seam": "the proof route stands in for review on a pair-keeping seam",
+    "stale_oracle": "an oracle proof survives a change to the head",
+    "lens_replaces_review": "the cross-vendor lens stands in for the fresh-context review",
+    "tiny_skips_checks": "the no-review tier merges before its checks are green",
+}
+
+
+# The size tier each mutant targets: a mutant is checked on its own tier (the baseline on all of
+# them), which keeps the all-mutants proof to minutes. Unlisted mutants target the large tier.
+MUTANT_SIZES = {
+    "oracle_on_seam": ("risky",),
+    "stale_oracle": ("small",),
+    "lens_replaces_review": ("small",),
+    "tiny_skips_checks": ("tiny",),
 }
 
 
 class State(NamedTuple):
     phase: str
     authority: str
+    size: str = "large"  # global law 2g's tier for the change: an input, like authority
     # identities: the pushed SHA, the base it is measured against, and the logic version
     head: int = 0
     base: int = 0
@@ -114,6 +154,8 @@ class State(NamedTuple):
     ci_for: tuple = ()
     reviewed_logic: int = -1
     age_head: int = -1
+    oracle_for: int = -1  # the head an oracle proof (law 2g's proof route) passed at
+    lensed: bool = False  # the cross-vendor lens ran: once, not per push (law 2g)
     # bounded counters
     attempts: int = 0
     fixes: int = 0
@@ -125,8 +167,28 @@ class State(NamedTuple):
     reverted: bool = False
 
 
-def initial(authority):
-    return State(phase="Candidate", authority=authority)
+def initial(authority, size="large"):
+    return State(phase="Candidate", authority=authority, size=size)
+
+
+def _oracle_counts(s, mutants):
+    return s.oracle_for == s.head and (s.size != "risky" or "oracle_on_seam" in mutants)
+
+
+def _gate_met(s, mutants):
+    """The review global law 2g's size tier owes is in hand (the table's view)."""
+    if s.size == "tiny" or _oracle_counts(s, mutants):
+        return True
+    reviewed = s.reviewed or ("lens_replaces_review" in mutants and s.lensed)
+    if s.size in PAIR_SIZES and "pair_skipped" not in mutants:
+        return reviewed and s.lensed
+    return reviewed
+
+
+def _aging_exempt(s, mutants):
+    return s.size in AGING_EXEMPT or (
+        "aging_exempt_large" in mutants and s.size == "large"
+    )
 
 
 def _rounds_allowed(s, mutants):
@@ -153,6 +215,8 @@ def _new_head(s, logic_changed, mutants, counted=True):
         proven=False,
         ci="none",
         reviewed=s.reviewed and keep_review,
+        # an oracle proof is evidence for one exact head; the mutant carries it forward
+        oracle_for=s.head + 1 if "stale_oracle" in mutants else s.oracle_for,
         fixes=s.fixes + (1 if counted and "unbounded_fixes" not in mutants else 0),
         # the mutant ages from the head change instead of the push
         age=0 if "tick_before_push" in mutants else s.age,
@@ -202,10 +266,17 @@ def step(s, event, mutants=frozenset()):
             ),
             age_head=s.head if pushed else s.age_head,
         )
-        if s.reviewed:
+        if _gate_met(s, mutants):
             return s._replace(phase="AgeGate")
-        if s.review_rounds >= _rounds_allowed(s, mutants):
-            # Logic changed after the last round the law allows: it cannot be reviewed, so park.
+        if (
+            not s.reviewed
+            and s.review_rounds >= _rounds_allowed(s, mutants)
+            and s.size == "risky"
+            and "oracle_on_seam" not in mutants
+        ):
+            # Logic changed after the last round the law allows, and no proof route can stand
+            # in on a pair-keeping seam: it cannot be reviewed, so park. (A lens still owed
+            # needs no round.)
             return s._replace(phase="Parked")
         return s._replace(phase="Review")
     if p == "Fixing":
@@ -222,16 +293,29 @@ def step(s, event, mutants=frozenset()):
             return shared
     if p == "Review":
         allowed = _rounds_allowed(s, mutants)
+        spent = s.review_rounds >= allowed
         fixed = s.fixed_since_verdict
+        if event == "lens_pass" and not s.lensed:
+            # law 2g: one read-only cross-vendor lens on the same head, once, not per push
+            s = s._replace(lensed=True)
+            return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
+        if event == "oracle_pass" and s.oracle_for != s.head:
+            # law 2g's proof route: an oracle passing at the exact head, a planted defect failing it
+            s = s._replace(oracle_for=s.head)
+            return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
+        if spent or (s.reviewed and event in REVIEW_VERDICTS):
+            # no round is left (only the proof route remains), or the fresh review already
+            # passed for this logic and the lens is what is owed
+            return None
         s = s._replace(fixed_since_verdict=False) if event in REVIEW_VERDICTS else s
         if event == "review_pass":
-            return s._replace(
-                phase="AgeGate",
+            s = s._replace(
                 reviewed=True,
                 reviewed_logic=s.logic,
                 review_rounds=s.review_rounds
                 + (0 if "uncounted_review" in mutants else 1),
             )
+            return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
         if event == "review_changes":
             rounds = s.review_rounds + 1
             reopen = s.reopened or "changes_reopen" in mutants
@@ -250,9 +334,17 @@ def step(s, event, mutants=frozenset()):
     if p == "AgeGate":
         if event != "evaluate":
             return None
-        aged = s.age >= AGE_MINUTES or "no_age_gate" in mutants
-        green = s.ci == "green" or "merge_on_red" in mutants
-        if not (s.proven and s.reviewed and aged and green):
+        aged = (
+            s.age >= AGE_MINUTES
+            or _aging_exempt(s, mutants)
+            or "no_age_gate" in mutants
+        )
+        green = (
+            s.ci == "green"
+            or "merge_on_red" in mutants
+            or ("tiny_skips_checks" in mutants and s.size == "tiny")
+        )
+        if not (s.proven and _gate_met(s, mutants) and aged and green):
             return None
         if s.authority == "free" or "gated_merges" in mutants:
             return s._replace(phase="MergeReady")
@@ -301,6 +393,7 @@ def _published_event(s, event, mutants):
                 proven=False,
                 ci="none",
                 reviewed=s.reviewed and keep_review,
+                oracle_for=s.oracle_for if keep_review else -1,
             )
         if event == "retarget":
             keep = "retarget_keeps_proof" in mutants
@@ -349,6 +442,8 @@ class Observer(NamedTuple):
     green: bool = False
     unpushed: bool = False  # a head exists that has not been published yet
     fixed: bool = False  # a fix event since the last review verdict
+    lensed: bool = False  # the cross-vendor lens ran: once, never per push
+    oracle: bool = False  # an oracle proof passed at the current head
 
 
 def observe(o, event):
@@ -380,6 +475,13 @@ def observe(o, event):
         green=(
             False if moved else (o.green or event == "ci_green") and event != "ci_red"
         ),
+        lensed=o.lensed or event == "lens_pass",
+        # proof for one exact head: a new head or a semantically interacting base retires it
+        oracle=(
+            False
+            if head_moved or event == "retarget_semantic"
+            else o.oracle or event == "oracle_pass"
+        ),
     )
 
 
@@ -402,9 +504,19 @@ def merge_violations(s, successor, o):
         reasons.append("no proof for the exact head and base")
     if not o.green or s.ci_for != current:
         reasons.append("no green CI for the exact head and base")
-    if not o.reviewed or s.reviewed_logic != s.logic:
-        reasons.append("current logic was never reviewed")
-    if o.age < AGE_MINUTES or s.age_head != s.head:
+    # Law 2g: a tiny change owes no review; an oracle at the exact head stands in for review
+    # outside a pair-keeping seam; a small change owes the fresh-context review; a large or
+    # risky one owes that review plus the cross-vendor lens.
+    proof_route = s.size != "risky" and o.oracle and s.oracle_for == s.head
+    if s.size != "tiny" and not proof_route:
+        if not o.reviewed or s.reviewed_logic != s.logic:
+            reasons.append("current logic was never reviewed")
+        if s.size in ("large", "risky") and not (o.lensed and s.lensed):
+            reasons.append("the cross-vendor lens never ran")
+    # Law 2f: only a head of about 50 lines or fewer touching no risky seam need not age.
+    if s.size not in ("tiny", "small") and (
+        o.age < AGE_MINUTES or s.age_head != s.head
+    ):
         reasons.append("head has not aged three minutes")
     if o.rounds > MAX_REVIEW_ROUNDS + min(o.criticals, 1):
         reasons.append("review rounds exceed the ceiling")
@@ -445,6 +557,7 @@ def canonical(s):
         return State(
             phase=s.phase,
             authority=s.authority,
+            size=s.size,
             merged_head=0 if s.merged_head >= 0 else -1,
             reverted=s.reverted,
         )
@@ -458,6 +571,7 @@ def canonical(s):
         ci_for=(0, 0) if s.ci_for == current else (),
         reviewed_logic=0 if s.reviewed_logic == s.logic else -1,
         age_head=0 if s.age_head == s.head else -1,
+        oracle_for=0 if s.oracle_for == s.head else -1,
         merged_head=0 if s.merged_head == s.head else -1,
     )
 
@@ -465,16 +579,17 @@ def canonical(s):
 class Graph:
     """Reachable (canonical state, observer) nodes: the table in product with its observer."""
 
-    def __init__(self, mutants=frozenset(), authorities=AUTHORITIES):
+    def __init__(self, mutants=frozenset(), authorities=AUTHORITIES, sizes=SIZES):
         self.parent = {}
         self.edges = defaultdict(list)
         self.merges = []  # (node, raw successor): the table step into Merged
         self.raw_violations = []  # (node, reason) seen on a successor before collapsing
         queue = deque()
         for authority in authorities:
-            start = (initial(authority), Observer())
-            self.parent[start] = None
-            queue.append(start)
+            for size in sizes:
+                start = (initial(authority, size), Observer())
+                self.parent[start] = None
+                queue.append(start)
         while queue:
             node = queue.popleft()
             state, obs = node
@@ -499,7 +614,7 @@ class Graph:
         while self.parent[node] is not None:
             node, event = self.parent[node]
             events.append(event)
-        return node[0].authority, events[::-1]
+        return node[0].authority, node[0].size, events[::-1]
 
 
 def _cycles(graph):
@@ -546,14 +661,20 @@ def _cycles(graph):
     return found
 
 
-def model_check(mutants=frozenset()):
-    graph = Graph(mutants)
+def model_check(mutants=frozenset(), sizes=SIZES):
+    graph = Graph(mutants, sizes=sizes)
     violations = []
 
     def add(kind, state, detail):
-        authority, events = graph.trace(state)
+        authority, size, events = graph.trace(state)
         violations.append(
-            {"kind": kind, "detail": detail, "authority": authority, "trace": events}
+            {
+                "kind": kind,
+                "detail": detail,
+                "authority": authority,
+                "size": size,
+                "trace": events,
+            }
         )
 
     for node, reason in graph.raw_violations:
@@ -562,17 +683,18 @@ def model_check(mutants=frozenset()):
         reasons = merge_violations(node[0], successor, node[1])
         if reasons:
             add("illegal_merge", node, "; ".join(reasons))
-    for authority in AUTHORITIES:
-        if authority == "free" and not any(
-            node[0].authority == authority for node, _ in graph.merges
+    for size in sizes:  # free authority must be able to merge at every size tier
+        if not any(
+            node[0].authority == "free" and node[0].size == size
+            for node, _ in graph.merges
         ):
             add(
                 "liveness",
-                (initial(authority), Observer()),
-                "free authority can never merge",
+                (initial("free", size), Observer()),
+                f"free authority can never merge a {size} change",
             )
     for component in _cycles(graph):
-        entry = min(component, key=lambda s: len(graph.trace(s)[1]))
+        entry = min(component, key=lambda s: len(graph.trace(s)[2]))
         add(
             "unbounded_cycle",
             entry,
@@ -593,7 +715,7 @@ def model_check(mutants=frozenset()):
     if trapped:
         add(
             "trap",
-            min(trapped, key=lambda s: len(graph.trace(s)[1])),
+            min(trapped, key=lambda s: len(graph.trace(s)[2])),
             "cannot reach a terminal state",
         )
     phases = sorted({n[0].phase for n in graph.parent})
@@ -610,7 +732,135 @@ def model_check(mutants=frozenset()):
     }
 
 
-def random_traces(count, seed, authority=None, max_steps=200, mutants=frozenset()):
+# -- global law 10's impact ladder ------------------------------------------------
+# Who may merge which impact class (owner decision 2026-12-18). Inputs are abstract: the model
+# family, its runtime, the impact class tools/estate_merge.py measures from the paths and
+# seams the head changes (never the model's word), whether the launcher's receipt names that
+# model and runtime, the session role, and whether law 2g's review pair has passed.
+LADDER_MODELS = (
+    "strong",  # every model law 10 lets merge every class (Fable, Opus, GPT-6.x, Gemini 4)
+    "wonder-full",
+    "wonder",
+    "deepseek",
+    "mistral-flash",
+    "ember",
+    "spark",
+    "mistral-nano",
+    "glm",
+    "local",
+)
+RUNTIMES = ("claude", "codex", "gemini", "muse", "opencode", "vibe")
+LADDER_RUNTIMES = frozenset(
+    {"muse", "opencode", "vibe"}
+)  # where a receipt is the capability
+IMPACTS = ("low", "medium", "high", "unmeasured")
+RECEIPTS = ("matching", "none", "mismatched")
+ROLES = ("driver", "worker")
+LADDER_MUTANTS = {
+    "ember_medium": "Ember's rung is medium",
+    "never_rung_merges": "Spark, Nano, GLM and local models merge low-impact work",
+    "receipt_unchecked": "a ladder model merges without its launcher's receipt",
+    "unmeasured_low": "an unmeasured change is classed low",
+    "high_without_driver": "Wonder Full merges high-impact work as a worker",
+    "high_without_pair": "Wonder Full merges high-impact work before the review pair passed",
+    "strong_on_muse_unreceipted": "a strong model on a ladder runtime merges without a receipt",
+}
+
+
+def ladder_allows(model, runtime, impact, receipt, role, pair, mutants=frozenset()):
+    """The table: claude-config tools/estate_merge.py check_ladder, first refusal wins."""
+    order = ("low", "medium", "high")
+    rungs = {
+        "wonder-full": "high",
+        "wonder": "medium",
+        "deepseek": "medium",
+        "mistral-flash": "medium",
+        "ember": "medium" if "ember_medium" in mutants else "low",
+    }
+    on_ladder = model != "strong"
+    if not on_ladder and runtime not in LADDER_RUNTIMES:
+        return True  # a strong driver on claude, codex or gemini
+    if model not in rungs and on_ladder and "never_rung_merges" not in mutants:
+        return False
+    unreceipted = receipt != "matching" and "receipt_unchecked" not in mutants
+    if unreceipted and (on_ladder or "strong_on_muse_unreceipted" not in mutants):
+        return False
+    if not on_ladder:
+        return True
+    measured = impact
+    if impact == "unmeasured":
+        measured = "low" if "unmeasured_low" in mutants else "high"
+    if order.index(measured) > order.index(rungs.get(model, "low")):
+        return False
+    if measured == "high":
+        if role != "driver" and "high_without_driver" not in mutants:
+            return False
+        if not pair and "high_without_pair" not in mutants:
+            return False
+    return True
+
+
+# Written from law 10's text, not from the table.
+LAW10_CLASSES = {
+    "ember": {"low"},
+    "wonder": {"low", "medium"},
+    "deepseek": {"low", "medium"},
+    "mistral-flash": {"low", "medium"},
+    "wonder-full": {"low", "medium", "high"},
+}
+NEVER_MERGE = frozenset({"spark", "mistral-nano", "glm", "local"})
+
+
+def ladder_violations(model, runtime, impact, receipt, role, pair):
+    """Why law 10 forbids this merge; empty when it is lawful."""
+    cls = "high" if impact == "unmeasured" else impact  # unmeasured or unsure is high
+    if model in NEVER_MERGE:
+        return [f"{model} never merges"]
+    if model == "strong":
+        if runtime in ("muse", "opencode", "vibe") and receipt != "matching":
+            return ["a ladder runtime merges only with its launcher's receipt"]
+        return []
+    reasons = []
+    if receipt != "matching":
+        reasons.append("no launcher receipt naming its model and runtime")
+    if cls not in LAW10_CLASSES[model]:
+        reasons.append(f"{cls} impact is above {model}'s rung")
+    elif cls == "high" and not (role == "driver" and pair):
+        reasons.append("high impact only as the session driver once the pair passed")
+    return reasons
+
+
+def ladder_check(mutants=frozenset()):
+    """Compare the table with the law over every input: no unlawful merge, no lawful refusal."""
+    unlawful, refused, cases = [], [], 0
+    for model in LADDER_MODELS:
+        for runtime in RUNTIMES:
+            for impact in IMPACTS:
+                for receipt in RECEIPTS:
+                    for role in ROLES:
+                        for pair in (True, False):
+                            cases += 1
+                            case = (model, runtime, impact, receipt, role, pair)
+                            allowed = ladder_allows(*case, mutants=mutants)
+                            reasons = ladder_violations(*case)
+                            if allowed and reasons:
+                                unlawful.append({"case": case, "why": reasons})
+                            elif not allowed and not reasons:
+                                refused.append({"case": case})
+    return {
+        "mutants": sorted(mutants),
+        "cases": cases,
+        "ok": not unlawful and not refused,
+        "unlawful_merges": unlawful[:10],
+        "unlawful_count": len(unlawful),
+        "lawful_refusals": refused[:10],
+        "refusal_count": len(refused),
+    }
+
+
+def random_traces(
+    count, seed, authority=None, max_steps=200, mutants=frozenset(), size=None
+):
     """Seeded random walks: a conformance corpus an implementation must replay identically.
 
     Each trace carries, per step, the phase reached and the events the model refuses
@@ -620,7 +870,7 @@ def random_traces(count, seed, authority=None, max_steps=200, mutants=frozenset(
     """
     rng = random.Random(seed)
     for number in range(count):
-        state = initial(authority or rng.choice(AUTHORITIES))
+        state = initial(authority or rng.choice(AUTHORITIES), size or rng.choice(SIZES))
         events, phases, refused = [], [], []
         for _ in range(max_steps):
             outcomes = {e: step(state, e, mutants) for e in EVENTS}
@@ -637,6 +887,7 @@ def random_traces(count, seed, authority=None, max_steps=200, mutants=frozenset(
         yield {
             "trace": number,
             "authority": state.authority,
+            "size": state.size,
             "events": events,
             "phases": phases,
             "refused": refused,
@@ -671,13 +922,23 @@ def main(argv=None):
     trc.add_argument("--count", type=int, default=100)
     trc.add_argument("--seed", type=int, default=0)
     trc.add_argument("--authority", choices=AUTHORITIES)
+    trc.add_argument("--size", choices=SIZES)
+    lad = sub.add_parser("ladder", help="check law 10's impact ladder against the law")
+    lad.add_argument(
+        "--mutant", action="append", choices=sorted(LADDER_MUTANTS), default=[]
+    )
+    lad.add_argument(
+        "--all-mutants", action="store_true", help="prove each mutant is caught"
+    )
     sub.add_parser("diagram", help="print the phase graph as Mermaid")
     args = parser.parse_args(argv)
     if args.command == "check":
         if args.all_mutants:
             baseline = model_check()
             caught = {
-                name: not model_check(frozenset({name}))["ok"]
+                name: not model_check(
+                    frozenset({name}), MUTANT_SIZES.get(name, ("large",))
+                )["ok"]
                 for name in sorted(MUTANTS)
             }
             result = {
@@ -691,9 +952,33 @@ def main(argv=None):
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["ok"] else 1
     if args.command == "traces":
-        for trace in random_traces(args.count, args.seed, args.authority):
+        for trace in random_traces(
+            args.count, args.seed, args.authority, size=args.size
+        ):
             print(json.dumps(trace, sort_keys=True))
         return 0
+    if args.command == "ladder":
+        if args.all_mutants:
+            baseline = ladder_check()
+            caught = {
+                name: not ladder_check(frozenset({name}))["ok"]
+                for name in sorted(LADDER_MUTANTS)
+            }
+            print(
+                json.dumps(
+                    {
+                        "ladder_ok": baseline["ok"],
+                        "cases": baseline["cases"],
+                        "mutants_caught": caught,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0 if baseline["ok"] and all(caught.values()) else 1
+        result = ladder_check(frozenset(args.mutant))
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result["ok"] else 1
     print(mermaid())
     return 0
 
