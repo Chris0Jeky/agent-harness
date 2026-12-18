@@ -873,11 +873,11 @@ repository never restates them (BLUEPRINT §5, P2).
 | Place | Change | When |
 |---|---|---|
 | `schemas/learning/common.schema.json` `$defs.runtime` | add the runtime id | new runtime only; a provider pool behind an existing runtime adds nothing (it rides in `producer.model`) |
-| `schemas/learning/BUNDLE.json`, `compat/FIXTURES.json` | `learning_bundle.py build --bump`, announce on the learning-plane bus; claude-config `schemas/learning` and estate-hub `hub/contracts` re-vendor | with the enum |
+| `schemas/learning/BUNDLE.json`, `compat/FIXTURES.json` | `learning_bundle.py build --bump`, announce on the learning-plane bus; claude-config `schemas/learning` and estate-hub `hub/contracts` re-vendor | with any `schemas/learning` change in this table (the enum or `protected_segments`) |
 | `tests/test_learning_contracts.py` | a record produced by the new runtime validates | with the enum |
 | `schemas/learning/promotion-classes.json` `protected_segments` | add the instruction file the runtime auto-loads, so a learning write to it stays P8 | the runtime auto-loads an instruction file not already listed |
-| `harness.py` `budget_issues` / `SCAN_PATHS` | the same instruction file gets a line cap and the stale-path scan (#596) | same |
-| `harness.py` `sync-global` (`SYNC_GLOBAL_MUSE_BUNDLE` is the only bundle) | a named `bundle:<runtime>-runtime` selector over claude-config's `.agent-harness/sync-global.json` | the runtime needs deployed files outside the `~/.claude` checkout |
+| `harness.py` `budget_issues` / `SCAN_PATHS` | the instruction file the runtime auto-loads gets a line cap and the stale-path scan | it is not already in `budget_issues` / `SCAN_PATHS` (`GEMINI.md` is not yet: #596) |
+| `harness.py` `sync-global` (`SYNC_GLOBAL_MUSE_BUNDLE` is the only bundle) | a named `bundle:<runtime>-runtime` selector over claude-config's `.agent-harness/sync-global.json`, plus the `--only` parser and the `--rollback-receipt` path, which assume Muse today | the runtime needs deployed files outside the `~/.claude` checkout |
 | `.agent-harness/delegation.json` (this repository's own ceilings) | a key for the runtime | only after claude-config's ceiling schema has one; this repository has no copy of that schema or of the router's publication rules |
 | `templates/hooks/dispatch.py` `--runtime` | nothing: the floor is feature-frozen and specific to Claude and Codex; a runtime without hooks is uncovered, as OpenCode and Muse are | — |
 | BLUEPRINT §5/§7, SPECS §8 | nothing: routing tiers are unnamed by design | — |
