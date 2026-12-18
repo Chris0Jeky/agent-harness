@@ -404,6 +404,20 @@ class ConformanceFixtureTests(unittest.TestCase):
             ("Awaiting owner approval since 2026-12-18.", False),
             ("Owner decision 2026-99-99.", False),
             ("Owner decision; reviewed 2026-12-01.", False),
+            ("Owner decision 2026-12-01: no merge without the owner.", True),
+            ("Owner decision 2026-12-01: merges need the owner's sign-off.", True),
+            (
+                "Owner direction 2026-10-09: Muse may not commit until the owner reviews.",
+                True,
+            ),
+            ("Per the owner decisions 2026-12-18, Muse stays open.", True),
+            ("Muse is allowed like any provider (owner 2026-12-18).", True),
+            ("Owner-approved 2026-12-01.", True),
+            ("Owner decision (see HUMAN_TODO.md) 2026-12-01.", True),
+            (
+                "Owner decision 2026-09-20 (claude-config HUMAN_TODO q-30): a Muse worker.",
+                True,
+            ),
         ):
             self.assertEqual(conformance.owner_dated(notes), ok, notes)
 

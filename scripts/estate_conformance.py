@@ -501,15 +501,17 @@ INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
 # A positive owner act in the sentence ("No owner decision as of ..." and "awaiting owner
 # approval" are the opposite), with a real ISO date.
 OWNER_ACT = re.compile(
-    r"\bowner(?:'s)?\s+(?:decision|direction|decided|directed|approved|approval|confirmed|"
-    r"ratified|chose|picked|pick|asked|said)\b",
+    r"\bowner(?:'s|\u2019s)?[\s-]+(?:decisions?|directions?|decided|directed|approved|approval|"
+    r"confirmed|ratified|chose|picked|picks?|asked|said|facts?)\b|\bowner\s+(?=20\d\d-\d\d-\d\d)",
     re.IGNORECASE,
 )
+# A denial right before the act ("no owner decision", "awaiting owner approval"); the rule's own
+# body ("no merge without the owner") is no denial of the decision that set it.
 OWNER_DENIED = re.compile(
-    r"\b(?:no|not|awaiting|pending|without|unless|needs?|until)\b[^.;]{0,30}\bowner\b",
+    r"\b(?:no|not|awaiting|pending|without|unless|needs?|until)\b[\w\s']{0,20}$",
     re.IGNORECASE,
 )
-SENTENCE_END = re.compile(r"(?<!\d)[.;](?!\d)")
+SENTENCE_END = re.compile(r"[.;](?=\s|$)")
 DELEGATION_FILE = ".agent-harness/delegation.json"
 EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
 # The estate admits these runtimes with these defaults (claude-config tools/delegation_policy.py;
@@ -613,9 +615,11 @@ FACT_FILES = {
 def owner_dated(text: str) -> bool:
     """One sentence naming a positive owner act and a valid ISO date."""
     for sentence in SENTENCE_END.split(text):
-        if not OWNER_ACT.search(sentence) or OWNER_DENIED.search(sentence):
-            continue
-        if any(_iso_date(found.group()) for found in ISO_DATE.finditer(sentence)):
+        acted = any(
+            not OWNER_DENIED.search(sentence[: act.start()])
+            for act in OWNER_ACT.finditer(sentence)
+        )
+        if acted and any(_iso_date(d.group()) for d in ISO_DATE.finditer(sentence)):
             return True
     return False
 
@@ -636,7 +640,8 @@ def _narrowings(runtime: str, declared, defaults: dict) -> list[str]:
         value = declared.get(key)
         if value is None:
             continue
-        if key == "repos_denied" and isinstance(value, list):
+        if key == "repos_denied" and isinstance(value, (list, str)):
+            value = [value] if isinstance(value, str) else value
             found += [
                 f"{runtime}.repos_denied adds {r}" for r in value if r not in default
             ]
