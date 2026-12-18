@@ -67,7 +67,7 @@ here does not extend its scope or complete the separate consumer rollout.
 
 ## Authority, products and canonical homes
 
-The 2026-09-29 owner decision permits merges after exact-head checks, global law 2 review and
+The 2026-09-29 owner decision permits merges after exact-head checks, global law 3 review and
 the three-minute aging floor, using merge commits only. No squash. Re-read the declared tier
 before mutation; [SPECS](../SPECS.md) and the global laws own the gate.
 

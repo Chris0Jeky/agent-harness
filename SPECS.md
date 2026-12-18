@@ -8,20 +8,24 @@ The global law set lives in the claude-config repository, and it is the only cop
 `rules/laws.md`, deployed as `~/.claude/rules/laws.md`; Codex reads the same contract as
 `codex/AGENTS.md`, and claude-config's `tests/check-law-parity.ps1` keeps those two in step. This
 section used to hold a dated verbatim mirror (ratified 2026-07-26, issue #92). The mirror drifted
-from global laws 2f/2g, and the drift misled a review (issue #358), so global law 8 pruned it.
+from global laws 3f/3g, and the drift misled a review (issue #358), so global law 8 pruned it.
 A `global law N` or `CLAUDE.md law N` pointer means law N of that canonical file.
 BLUEPRINT §0 uses the separate design-principle namespace `P1` through `P17`.
 Operational references must name the namespace; there is no default meaning for a bare
 `law N`. Historical `BLUEPRINT law N` citations mean the correspondingly numbered `PN`.
-Review and termination remain canonical in global laws 2 and 11; P11 points there rather
+Review and termination remain canonical in global laws 3 and 8; P11 points there rather
 than defining another review-round count.
+
+**Renumbering (2026-12-18).** The global laws were renumbered: claude-config
+`docs/LAWS_REFERENCE.md` "Renumbering (2026-12-18)" maps old to new. Live text here uses the new numbers;
+pinned floor text and historical records keep the old ones.
 
 **Transition note (issue #429).** Operational citations were written before the P1-P12 / global-law
 split, so an unconverted bare `law N` must never be read as whichever namespace is convenient.
 Read it by where it lives:
 - **Pinned floor text** (`templates/hooks/dispatch.py`, the `templates/hooks/smoke_test.py` matrix
   beside it, and any vendored copy whose bytes a test or a marker pins): a bare `law N` there means `global law N`
-  (in practice law 7, worktrees, whose `git switch -c` mandate the floor's comments cite). These
+  (in practice old law 7, worktrees, now global law 6, whose `git switch -c` mandate the floor's comments cite). These
   bytes change only through an authorized floor version and digest change, never for prose
   consistency, so the bare spelling is a documented legacy form and not an invitation to
   re-read it as `PN`.
@@ -45,10 +49,10 @@ This repository's own deltas from the global merge rules:
 - `templates/hooks/dispatch.py` changes are T4-class whatever this repository's tier. They need the
   smoke suite, the unit tests, and an independent read-only review, per CLAUDE.md's change rules.
 - Everything else follows the global laws at this repository's declared tier (T3 workshop, push
-  and merge free): law 2g's size tiers and proof route, law 2f's aging and its exemption, law 10's
+  and merge free): law 3g's size tiers and proof route, law 3f's aging and its exemption, law 4's
   impact ladder, all merged through claude-config `tools/estate_merge.py`.
 - `scripts/merge_gate_model.py`, its mutation set and `scripts/estate_conformance.py` are gates
-  wherever they sit (law 2g): a change to them keeps the review pair whatever its size.
+  wherever they sit (law 3g): a change to them keeps the review pair whatever its size.
 
 ## §2 `.agent-harness/tier.json` schema
 
@@ -72,7 +76,7 @@ This repository's own deltas from the global merge rules:
 
 - `authority.push` / `.merge`: `free` | `gated` | `human-only` (the dial: leave-PRs-open →
   push-gated-like-merge → merge-behind-full-gate). `free` is the estate default, not drift.
-  There is deliberately no impact or model field: law 10's impact class comes from the paths and
+  There is deliberately no impact or model field: law 4's impact class comes from the paths and
   seams a head changes (`tools/estate_merge.py`), never from a declaration or the model's word.
 - `flags.relaxed_work_loss_guards`: declared relaxed-git posture — work-loss guards
   (`reset --hard`, `clean -f`, `checkout -- .`, `restore .`) stay ALLOW below T4/wave_mode
@@ -106,7 +110,7 @@ This repository's own deltas from the global merge rules:
   dispatcher also reads legacy `.claude/tier.json` files so existing estates can migrate
   without a flag day.
 - Two co-located declarations bind to the STRICTEST union, never to the first one found
-  (global law 9; `dispatch.load_tier`; `harness.merge_tier_declarations`): highest `tier` wins,
+  (global law 5; `dispatch.load_tier`; `harness.merge_tier_declarations`): highest `tier` wins,
   tightening flags and the strictest `authority` dial are unioned, and the one relaxation
   (`relaxed_work_loss_guards`) applies only when EVERY declaration sets it. The publication
   relaxation likewise applies only when EVERY declaration contains the exact same valid object.
@@ -203,7 +207,7 @@ Docs sync / Next safe slice`.
 command, `Region map: docs/regions/<domain>.md`, and any region-local rules. Nothing global.
 
 **HUMAN_TODO.md**: IDs (`H-1`, `H-2`…), one line each + link; `## Changelog` at bottom;
-rules header: read at session start, surface in every summary, check off per global law 5 (direct
+rules header: read at session start, surface in every summary, check off per global law 7 (direct
 evidence; a human decision is never inferred).
 
 **Tombstone CLAUDE.md** (3 lines): `Tier: T0 TOMBSTONE` / `FROZEN <date> — do not develop
@@ -571,7 +575,7 @@ force spellings of a worktree removal, which ride the identical ladder because a
 spelling must never score better than the literal form it might be: a runtime-computed
 action word (`git worktree $ACT …`, issue #117 — `[worktree-action-opaque]`), a dynamic
 option or separator-free operand token in a removal (`-$X`, bare `$A` —
-`[worktree-remove-opaque]`; global law 7's `$WT_PROJECT_DIR/<name>` compounds keep the plain
+`[worktree-remove-opaque]`; global law 6's `$WT_PROJECT_DIR/<name>` compounds keep the plain
 score — braced and quoted spellings included, but NOT the Windows `$VAR\<name>` one, whose
 backslash a POSIX lexer eats, costing the token the separator that pins it out of option
 space, so it lands on the ask/deny rung instead: issue #128), and argv-visible config that
@@ -587,7 +591,7 @@ consider gitignored content: it reports a worktree holding `.env`, `local.db`, `
 and `node_modules/` as clean, and removal then deletes all of it. The branch guarantee is
 scoped to a worktree that has one: a clean **detached** worktree passes git's pre-removal
 check and its commits — held only by that worktree's HEAD — leave `git log --all` with the
-removal, which is why global law 7 mandates `git switch -c` before committing (issue #122; the
+removal, which is why global law 6 mandates `git switch -c` before committing (issue #122; the
 floor cannot see detached-ness in argv). All measured on git 2.45.1 and pinned by
 `ignored_worktree_removal_is_destructive` in `smoke_test.py`, including the
 `status.showUntrackedFiles=no` blinding of the untracked-file refusal.
@@ -912,7 +916,7 @@ findings. Exit 0 clean, 1 findings, 2 not auditable (including an internal error
 | `banned-model` | high | superseded Codex ids (Sol before 6.2, Astra before 6.3), Haiku 4.x, any Fable but 5.2, a bare `fable`/`haiku` alias pin |
 | `retired-model` | medium | Sonnet, Opus before 5.5, the Spark contributor (Luna is not retired: no dated owner decision; agent-hq `luna-retire-or-keep-20261218` is open) |
 | `merge-route` | high (low in a product doc) | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it. Not routes: data files (JSON, YAML, TOML ...) outside agent surfaces, except a task runner's or CI's config (`package.json`, Taskfile, `.gitlab-ci.yml`, `.circleci/` ...), which runs its strings; a route inside a permission rule (`Bash(gh pr merge:*)`); a guard on a merge whose object is a list of backticked commands ("before every `gh pr merge`, check ..."); and in code a route inside a string literal that a deny list's key or a prohibition opens (`BLOCKED = ["gh pr merge"]`, `"never run gh pr merge"`), or a code comment line that forbids it (`# never call gh pr merge here`). A command is never excused by surrounding words (`test -z "$BLOCKERS" && gh pr merge`, `|| echo "not merged"`, a trailing permission comment). "No review" needs the verb merge (`auto-merge` too) on the line, never a file name (`gate-and-merge.md`) or `mergeability` |
-| `review-rule` | medium | a per-push `@codex review` (2f), treating Codex review as a gate (2g), more than two review rounds (2d), a merge aging floor under three minutes (2f; a longer floor tightens the default, and a queue's aging with no merge, PR, head or review on the line is not a merge floor) |
+| `review-rule` | medium | a per-push `@codex review` (3f), treating Codex review as a gate (3g), more than two review rounds (3d), a merge aging floor under three minutes (3f; a longer floor tightens the default, and a queue's aging with no merge, PR, head or review on the line is not a merge floor) |
 | `bypass-permissions` | high | `bypassPermissions` in a committed `.claude/settings*.json` |
 | `tier-missing` / `tier-invalid` | medium | no `.agent-harness/tier.json` or legacy `.claude/tier.json`; unreadable JSON, a tier outside 0-4, an authority outside `free`/`gated`/`human-only` |
 | `tier-stale` | low | `last_reviewed` missing, older than `--stale-days` (90), or before `--reviewed-since` |
@@ -955,22 +959,22 @@ the estate laws that a repository relies on, so a contract change reaches only t
 
 ```json
 {"schema": "estate-contract-lock/1", "contract": "<sha256-12 of laws.md>", "locked": "2026-12-18",
- "facts": {"law-2-review": "<sha256-16>", "law-10-merge": "<sha256-16>", "roster": "<sha256-16>"}}
+ "facts": {"law-3-review": "<sha256-16>", "law-4-merge": "<sha256-16>", "law-9-roster": "<sha256-16>"}}
 ```
 
 - **Facts.** A fact is a block of the laws file, hashed over its whitespace-normalised text. Each block
-  runs from its opener to the next numbered law, heading or roster table: `law-1-ci`, `law-2-review`,
-  `law-5-human-todo`, `law-9-tier`, `law-10-merge`, `tier-ladder` and `roster` (the model table). Moving
+  runs from its opener to the next numbered law or heading: `law-2-ci`, `law-3-review`, `law-4-merge`,
+  `law-5-tier`, `law-7-human-todo` and `law-9-roster`. Moving
   or rewrapping text changes no hash; editing a law's words changes only that fact's hash.
 - **Relevant facts (`relies_on`).** These are the facts the repository's agent-surface docs use, plus the
   facts its declarations imply:
-  - CI wording → `law-1-ci`;
-  - review or `@codex` → `law-2-review`;
-  - the verb merge or `estate_merge` → `law-10-merge`;
-  - a model or runtime name → `roster`;
-  - a tier declaration → `law-9-tier` and `tier-ladder`;
-  - a delegation declaration → `roster`;
-  - a human-action file → `law-5-human-todo`.
+  - CI wording → `law-2-ci`;
+  - review or `@codex` → `law-3-review`;
+  - the verb merge or `estate_merge` → `law-4-merge`;
+  - a model or runtime name → `law-9-roster`;
+  - a tier declaration → `law-5-tier`;
+  - a delegation declaration → `law-9-roster`;
+  - a human-action file → `law-7-human-todo`.
 - **Reading the lock.** A lock needs the schema, a string `contract`, an ISO `locked` date and string
   hashes; a `--contract` file holding none of the facts is refused (exit 2). Without `--contract` the lock
   is only validated (`contract-lock-invalid`). With
@@ -1059,7 +1063,7 @@ the estate laws that a repository relies on, so a contract change reaches only t
   names models and their effort bindings (claude-config's `rules/laws.md` also names models in
   its working style; the skill stays authoritative for model names where the two disagree, and
   claude-config stays authoritative for law text); §8 above and BLUEPRINT §5 carry the task-class→tier shape
-  and point here. Global CLAUDE.md (global law 5 + Working style) and the T2 SessionStart nudge only point
+  and point here. Global CLAUDE.md (global law 7 + Working style) and the T2 SessionStart nudge only point
   at them.
 - 4 `bootstrap-*.ps1` (2,664 lines, Apr 9, drifted): salvage text into `templates/`, then delete.
 - Plugins: keep pr-review-toolkit/code-review/feature-dev ONLY where a repo hasn't chosen its
@@ -1071,20 +1075,20 @@ the estate laws that a repository relies on, so a contract change reaches only t
 
 BLUEPRINT §1's T3 "bounded review pipeline" slot is filled by the `review-and-ship` skill,
 shipped from claude-config for both runtimes. Reference, don't restate: the skill file is the
-single home for the step-by-step, and global law 2 (claude-config `rules/laws.md`) plus BLUEPRINT P11 are the
+single home for the step-by-step, and global law 3 (claude-config `rules/laws.md`) plus BLUEPRINT P11 are the
 contract it executes — one review round, one severity-bar triage (confirmed CRITICAL/HIGH fix
 commits only; the rest tracked or declined on the thread), one fix round verified against the
 fix diff (a fresh-context pass is owed only when the fixes changed logic or the risk boundary,
-global law 2g; a manual `@codex review` is never a per-fix step, global law 2f) — then ship or park. Size changes WHETHER and how
-many reviewers the round needs (law 2g: none for about 15 changed lines or fewer outside tests with
+global law 3g; a manual `@codex review` is never a per-fix step, global law 3f) — then ship or park. Size changes WHETHER and how
+many reviewers the round needs (law 3g: none for about 15 changed lines or fewer outside tests with
 green checks and a regression test; the fresh-context review alone up to about 50; the review pair
 above that and on any pair-keeping seam; an oracle proof at the exact head standing in outside a
-seam), and law 2f waives aging only for about 50 lines or fewer touching no risky seam. Tier
+seam), and law 3f waives aging only for about 50 lines or fewer touching no risky seam. Tier
 changes WHO reviews and how many eyes the single round gets (a second distinct lens at T3 only for
 genuinely high-risk work; T4 the repo's declared full gate (canonically two adversarial reviews)),
 never how many rounds run. The merge itself goes through `tools/estate_merge.py`, which also holds
-law 10's impact ladder. `scripts/merge_gate_model.py check` model-checks the size tiers, proof
-route and aging exemption; `ladder` checks the ladder table against law 10's text.
+law 4's impact ladder. `scripts/merge_gate_model.py check` model-checks the size tiers, proof
+route and aging exemption; `ladder` checks the ladder table against law 4's text.
 
 ## §15 Learning-plane contracts (L1 lab; draft 2026-10-08)
 

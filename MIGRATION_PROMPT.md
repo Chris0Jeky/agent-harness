@@ -32,7 +32,7 @@ GROUND RULES:
   for workflows that haven't recurred, no memory hierarchies for future growth).
 - Out-of-scope findings become tracked issues, never silent drops. Tracked-issue-or-it-doesn't-exist.
 - Autonomy-first defaults (BLUEPRINT §1): tiers add verification, never permission — every
-  tier merges behind global law 2's risk-calibrated gate, T3 adds a second lens only for
+  tier merges behind global law 3's risk-calibrated gate, T3 adds a second lens only for
   genuinely high-risk work, T4 runs its full declared gate; reviews are bounded (one review round + one fix round,
   CRITICAL/HIGH-confirmed bar — the `review-and-ship` skill). Seed tier.json authority to
   match. Replace zero-skip / unbounded-fix-round RESTATEMENTS with a link to the global laws
@@ -96,7 +96,7 @@ PRODUCTION. Real money. Deployed daily. Propose-first for everything beyond step
   checks: `gh api repos/{owner}/{repo}/branches/main/protection` — the estate has had
   configured-but-empty protection before.
 - tier.json: tier 4, authority push=gated merge=gated. Keep its earned rules and write them in:
-  2-review merge gate (bounded per global laws 2 and 11; BLUEPRINT P11 points to that contract),
+  2-review merge gate (bounded per global laws 3 and 8; BLUEPRINT P11 points to that contract),
   tagged-release pulls, forward-only migrations, UAI deploy
   sequencing, coverage/tsc ratchets.
 - Memory compaction is the big win: .codex/memories ≈ 1,251 files + memories/ ≈ 111 files +

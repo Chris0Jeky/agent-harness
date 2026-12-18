@@ -293,6 +293,7 @@ CLEAN = {
         "- Merge only through `estate_merge.py` (it runs `gh pr merge --merge --match-head-commit`).\n"
         "- Never squash-merge.\n"
         "- A change of about 15 lines or fewer needs no review when its checks are green, then merge.\n"
+        "- A docs typo may merge with no review (law 3g).\n"
         "- Sonnet 5.5 is retired; route that work to Opus 5.5.\n"
         "- Heads age 3 minutes before merge; post `@codex review` only on explicit human direction.\n"
         "- Reviews must never be routed to\n"
@@ -812,7 +813,11 @@ MUTANTS = {
         lambda m: m.MERGE_ROUTES[:2] + m.MERGE_ROUTES[4:],
     ),
     "merge: no-review dropped": ("MERGE_ROUTES", lambda m: m.MERGE_ROUTES[:4]),
-    "merge: 2g size tier not recognised": ("SIZE_TIER", lambda m: NEVER),
+    "merge: 3g size tier not recognised": ("SIZE_TIER", lambda m: NEVER),
+    "merge: law 3g citation not recognised": (
+        "SIZE_TIER",
+        lambda m: re.compile(r"\b15\b|size tier|\b2g\b", re.IGNORECASE),
+    ),
     "merge: estate_merge line not exempt": ("ROUTE_OWNERS", None),
     "review: rules emptied": ("REVIEW_RULES", lambda m: ()),
     "review: aging rule dropped": ("REVIEW_RULES", lambda m: m.REVIEW_RULES[:3]),
@@ -842,17 +847,18 @@ MUTANTS = {
 
 
 LAWS = (
-    "# Global laws\n\n## Non-negotiable\n\n"
-    "1. Never merge a PR with failing CI.\n   Billing refusals are absent CI.\n"
-    "2. Every PR gets one real review.\n   - **2f** Heads age three minutes.\n"
-    "5. Surface the human-action file.\n"
-    "9. Check the tier declaration.\n"
-    "10. Merge through estate_merge.py.\n"
-    "11. Every gate loop terminates.\n\n"
-    "## Tier ladder\n\nT0 tombstone - T4 live wire.\n\n"
-    "## Working style\n\n"
-    "  | Model | Role | Hard limits |\n  |---|---|---|\n  | Opus 5.5 | driver | - |\n"
-    "\n  Sol high is measured.\n"
+    "# Global laws\n\n## Laws\n\n"
+    "1. **Proof before claims.** Run the thing that proves it.\n"
+    "2. **Never merge with failing CI.** Investigate every failure.\n"
+    "   Billing refusals are absent CI.\n"
+    "3. **One real review.** Heads age three minutes.\n"
+    "4. **Merge through `estate_merge.py`.** Each model has its rung.\n"
+    "5. **Authority is declared.** T0 tombstone - T4 live wire.\n"
+    "7. **The owner.** Surface the human-action file.\n"
+    "8. **Every loop ends.** Park at about twice the budget.\n"
+    "9. **Right model.**\n   - Opus 5.5 drives.\n"
+    "10. **GitHub hygiene.** Oldest first.\n\n"
+    "## Machine\n\nRead MACHINE.md.\n"
 )
 
 
@@ -879,35 +885,36 @@ class ContractLockTests(unittest.TestCase):
         self.assertEqual(
             set(facts),
             {
-                "law-1-ci",
-                "law-2-review",
-                "law-5-human-todo",
-                "law-9-tier",
-                "law-10-merge",
-                "tier-ladder",
-                "roster",
+                "law-2-ci",
+                "law-3-review",
+                "law-4-merge",
+                "law-5-tier",
+                "law-7-human-todo",
+                "law-9-roster",
             },
         )
         moved = conformance.contract_facts(
-            LAWS.replace("one real review", "one  real\n review")
+            LAWS.replace("One real review", "One  real\n review")
         )
         self.assertEqual(moved, facts)
         edited = conformance.contract_facts(
             LAWS.replace("three minutes", "five minutes")
         )
-        self.assertEqual({k for k in facts if facts[k] != edited[k]}, {"law-2-review"})
-        roster = conformance.contract_facts(LAWS.replace("| driver |", "| worker |"))
-        self.assertEqual({k for k in facts if facts[k] != roster[k]}, {"roster"})
-        # law 1 ends where law 2 opens: its continuation line belongs to it
+        self.assertEqual({k for k in facts if facts[k] != edited[k]}, {"law-3-review"})
+        roster = conformance.contract_facts(
+            LAWS.replace("Opus 5.5 drives", "Opus 5.5 rests")
+        )
+        self.assertEqual({k for k in facts if facts[k] != roster[k]}, {"law-9-roster"})
+        # law 2 ends where law 3 opens: its continuation line belongs to it
         tail = conformance.contract_facts(LAWS.replace("absent CI", "missing CI"))
-        self.assertEqual({k for k in facts if facts[k] != tail[k]}, {"law-1-ci"})
+        self.assertEqual({k for k in facts if facts[k] != tail[k]}, {"law-2-ci"})
 
     def test_lock_round_trip_and_drift(self):
         repo = make_repo(self.root / "r", CLEAN)
         first = self.audit(repo)
         relies = set(first["relies_on"])
         self.assertTrue(
-            {"law-2-review", "law-10-merge", "law-9-tier", "roster"} <= relies
+            {"law-3-review", "law-4-merge", "law-5-tier", "law-9-roster"} <= relies
         )
         self.assertEqual({r for r, _ in self.rules(first)}, {"contract-lock-missing"})
         lock = conformance.make_lock(LAWS, relies, AS_OF)
@@ -918,24 +925,22 @@ class ContractLockTests(unittest.TestCase):
         self.assertEqual(self.rules(self.audit(repo)), set())
         # a fact the repo does not rely on changing opens nothing
         self.assertEqual(
-            self.rules(
-                self.audit(repo, LAWS.replace("Every gate loop", "Each gate loop"))
-            ),
+            self.rules(self.audit(repo, LAWS.replace("Every loop", "Each loop"))),
             set(),
         )
         drift = self.rules(
             self.audit(repo, LAWS.replace("three minutes", "five minutes"))
         )
-        self.assertEqual(drift, {("contract-drift", "changed: law-2-review")})
+        self.assertEqual(drift, {("contract-drift", "changed: law-3-review")})
         # a fact the repo newly relies on but the lock does not pin
-        lock["facts"].pop("roster")
+        lock["facts"].pop("law-9-roster")
         (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
         self.assertEqual(
             self.rules(self.audit(repo)),
-            {("contract-drift", "relied on, not locked: roster")},
+            {("contract-drift", "relied on, not locked: law-9-roster")},
         )
         # a fact the contract no longer has cannot be locked, so it is never drift
-        renamed = LAWS.replace("## Tier ladder", "## Tiers")
+        renamed = LAWS.replace("5. **Authority", "- **Authority")
         lock = conformance.make_lock(renamed, relies, AS_OF)
         (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
         self.assertEqual(self.rules(self.audit(repo, renamed)), set())
@@ -945,13 +950,15 @@ class ContractLockTests(unittest.TestCase):
 
     def test_invalid_lock_and_cli(self):
         repo = make_repo(self.root / "r", CLEAN)
-        good = conformance.make_lock(LAWS, {"roster"}, AS_OF)
+        good = conformance.make_lock(LAWS, {"law-9-roster"}, AS_OF)
         for text in (
             json.dumps({**good, "contract": []}),
             json.dumps({**good, "locked": {}}),
             "{",
             json.dumps({"schema": "x", "facts": {}}),
-            json.dumps({"schema": conformance.LOCK_SCHEMA, "facts": {"roster": 1}}),
+            json.dumps(
+                {"schema": conformance.LOCK_SCHEMA, "facts": {"law-9-roster": 1}}
+            ),
         ):
             (repo / conformance.LOCK_FILE).write_text(text, encoding="utf-8")
             self.assertEqual(
@@ -995,7 +1002,7 @@ class ContractLockTests(unittest.TestCase):
             )
 
     def test_frozen_repositories_are_out_of_the_sweep(self):
-        # a live declaration beside a stale frozen one binds (law 9: the strictest wins)
+        # a live declaration beside a stale frozen one binds (law 5: the strictest wins)
         for legacy, frozen in (
             ({"tier": 0}, False),
             ({"tier": 2, "status": []}, False),

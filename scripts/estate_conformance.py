@@ -2,7 +2,7 @@
 """Offline governance conformance audit for one repository checkout.
 
 Reports where a repository's committed governance has drifted from the estate contract
-(global laws 2, 5 and 10, the model roster and the merge tool). It reads files only: no
+(global laws 3, 4 and 7, the model roster and the merge tool). It reads files only: no
 network, no GitHub, no process except an optional ``git ls-files`` to list what is tracked.
 
 Rules (ids are stable; the JSON names them):
@@ -17,7 +17,7 @@ Rules (ids are stable; the JSON names them):
   only where agents take instructions (agent surfaces, scripts, workflows); a product doc that
   describes a route is low; data files, permission patterns (``Bash(gh pr merge:*)``), guards
   ("before every ``gh pr merge``, check ...") and deny lists are not routes.
-- ``review-rule``: a review rule that contradicts law 2g/2f (a per-push ``@codex review``,
+- ``review-rule``: a review rule that contradicts law 3f/3g (a per-push ``@codex review``,
   waiting on Codex as a gate, more than two review rounds, a merge aging floor under 3 min).
 - ``bypass-permissions``: committed Claude settings that select ``bypassPermissions``.
 - ``tier-missing`` / ``tier-invalid`` / ``tier-stale``: no tier declaration, an unreadable or
@@ -433,13 +433,13 @@ PROHIBITION = re.compile(
     re.IGNORECASE,
 )
 COMMENT_LINE = re.compile(r"^\s*(?:#|//)")
-# Law 2g's own no-review tier is lawful wording, not a contradiction.
+# Law 3g's own no-review tier is lawful wording, not a contradiction (2g before 2026-12-18).
 SIZE_TIER = re.compile(
-    r"\b15\b|size tier|no-review tier|\b2g\b|proof route|oracle", re.IGNORECASE
+    r"\b15\b|size tier|no-review tier|\b[23]g\b|proof route|oracle", re.IGNORECASE
 )
 REVIEW_RULES = (
     (
-        "per-push Codex review (law 2f)",
+        "per-push Codex review (law 3f)",
         re.compile(
             r"@codex review\b.{0,60}\b(?:every|each|per)\s+(?:push|head|commit|update)"
             r"|\b(?:every|each|per)\s+(?:push|head|commit)\b.{0,60}@codex review",
@@ -447,7 +447,7 @@ REVIEW_RULES = (
         ),
     ),
     (
-        "waits on Codex as a gate (law 2g)",
+        "waits on Codex as a gate (law 3g)",
         re.compile(
             r"\bwait\w*\s+(?:on|for)\s+(?:the\s+)?(?:automatic\s+)?codex\b"
             r"|\bcodex\s+(?:review\s+)?(?:is\s+)?(?:required|mandatory|must pass)\b"
@@ -456,7 +456,7 @@ REVIEW_RULES = (
         ),
     ),
     (
-        "more than two review rounds (law 2d)",
+        "more than two review rounds (law 3d)",
         re.compile(
             r"\b(?:up to|at most|allows?|allowed|max(?:imum)?(?: of)?|capped at|cap of)\s+(?:three|four|five|3|4|5)\s+"
             r"review\s+rounds?\b|\b(?:unlimited|unbounded)\s+review\s+rounds?\b"
@@ -465,7 +465,7 @@ REVIEW_RULES = (
         ),
     ),
     (
-        "merge aging floor under three minutes (law 2f)",
+        "merge aging floor under three minutes (law 3f)",
         re.compile(
             r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b.{0,30}\b[0-2][- ]?min(?:ute)?s?\b"
             r"|\b[0-2][- ]?min(?:ute)?s?\b[- ]+(?:aging|age|soak)\b",
@@ -531,7 +531,7 @@ DELEGATION_DEFAULTS = {
         "repos_denied": ("hq-private",),
     },
 }
-# A merge aging floor longer than the estate's three minutes tightens law 2f.
+# A merge aging floor longer than the estate's three minutes tightens law 3f.
 LONG_AGING = re.compile(
     r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b[^,;.]{0,20}?"
     r"\b(?:(?:[4-9]|[1-9]\d+)[- ]?min(?:ute)?s?|(?:an|[1-9]\d*)[- ]?h(?:ours?|rs?)?)\b",
@@ -582,34 +582,32 @@ LOCK_FILE = ".agent-harness/contract.lock"
 LOCK_SCHEMA = "estate-contract-lock/1"
 # fact id -> the line that opens its block in the laws file; a block runs to the next opener.
 CONTRACT_FACTS = {
-    "law-1-ci": re.compile(r"^1\. "),
-    "law-2-review": re.compile(r"^2\. "),
-    "law-5-human-todo": re.compile(r"^5\. "),
-    "law-9-tier": re.compile(r"^9\. "),
-    "law-10-merge": re.compile(r"^10\. "),
-    "tier-ladder": re.compile(r"^## Tier ladder"),
-    "roster": re.compile(r"^\s*\| Model \| Role"),
+    "law-2-ci": re.compile(r"^2\. "),
+    "law-3-review": re.compile(r"^3\. "),
+    "law-4-merge": re.compile(r"^4\. "),
+    "law-5-tier": re.compile(r"^5\. "),
+    "law-7-human-todo": re.compile(r"^7\. "),
+    "law-9-roster": re.compile(r"^9\. "),
 }
-BLOCK_OPENER = re.compile(r"^(?:\d+\. |#{1,6} |\s*\| Model \| Role)")
+BLOCK_OPENER = re.compile(r"^(?:\d+\. |#{1,6} )")
 # What makes a repository rely on a fact: words its agent surfaces use, or a file it declares.
 FACT_TOPICS = {
-    "law-1-ci": re.compile(
+    "law-2-ci": re.compile(
         r"\bCI\b|\bchecks?\b.{0,20}\b(?:green|pass|fail)", re.IGNORECASE
     ),
-    "law-2-review": re.compile(r"\breview\w*\b|@codex\b", re.IGNORECASE),
-    "law-10-merge": re.compile(
+    "law-3-review": re.compile(r"\breview\w*\b|@codex\b", re.IGNORECASE),
+    "law-4-merge": re.compile(
         r"(?<![\w/.])merg(?:e|es|ed|ing)\b|\bestate_merge\b", re.I
     ),
-    "roster": re.compile(
+    "law-9-roster": re.compile(
         r"\b(?:opus|sonnet|haiku|fable|sol|astra|terra|muse|ember|wonder|gemini|deepseek|"
         r"mistral|codex|opencode|glm|grok|vibe|qwen)\b",
         re.IGNORECASE,
     ),
 }
 FACT_FILES = {
-    "law-9-tier": TIER_FILES,
-    "tier-ladder": TIER_FILES,
-    "roster": (DELEGATION_FILE,),
+    "law-5-tier": TIER_FILES,
+    "law-9-roster": (DELEGATION_FILE,),
 }
 
 
@@ -1125,7 +1123,7 @@ class Audit:
                 rel,
                 number,
                 line,
-                "merge aging floor above the estate's three minutes (law 2f) with no dated "
+                "merge aging floor above the estate's three minutes (law 3f) with no dated "
                 "owner decision on the line",
             )
 
@@ -1355,7 +1353,7 @@ class Audit:
             if any((self.root / rel).is_file() for rel in paths)
         )
         if (self.root / self.human_todo_path).is_file():
-            self.topics.add("law-5-human-todo")
+            self.topics.add("law-7-human-todo")
 
     def delegation(self) -> None:
         text = read_text(self.root / DELEGATION_FILE)
@@ -1491,12 +1489,7 @@ def contract_facts(text: str) -> dict[str, str]:
         if start is None:
             continue
         end = start + 1
-        table = lines[start].lstrip().startswith("|")
-        while end < len(lines) and (
-            lines[end].lstrip().startswith("|")
-            if table
-            else not BLOCK_OPENER.match(lines[end])
-        ):
+        while end < len(lines) and not BLOCK_OPENER.match(lines[end]):
             end += 1
         block = " ".join(" ".join(lines[start:end]).split())
         facts[fact] = hashlib.sha256(block.encode("utf-8")).hexdigest()[:16]
@@ -1568,7 +1561,7 @@ def _check_lock(run: "Audit", contract_text: str | None) -> None:
 
 
 def _frozen(root: Path) -> bool:
-    """Frozen only when every tier declaration present says so: the strictest one binds (law 9)."""
+    """Frozen only when every tier declaration present says so: the strictest one binds (law 5)."""
     verdicts = []
     for rel in TIER_FILES:
         if not (root / rel).is_file():

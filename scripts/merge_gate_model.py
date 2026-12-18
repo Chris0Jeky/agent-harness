@@ -10,19 +10,19 @@ instead of re-deriving the laws from prose.
 
 - no merge unless an INDEPENDENT spec holds: authority ``free``, published
   ready-for-review, proof and green CI for the exact (head, base) pair, the
-  review global law 2g's size tier owes (none for a tiny change; one
+  review global law 3g's size tier owes (none for a tiny change; one
   fresh-context review of the current logic for a small one; that review
   plus a cross-vendor lens above, or for a pair-keeping seam at any size;
   an oracle proof at the exact head standing in for either outside a seam),
-  the head aged three minutes unless law 2f exempts its size, review rounds
+  the head aged three minutes unless law 3f exempts its size, review rounds
   within the ceiling, and the merged SHA equal to the head;
-- review rounds never exceed two, plus the single reopen global law 2d grants a new
+- review rounds never exceed two, plus the single reopen global law 3d grants a new
   CRITICAL introduced by fixes;
 - every counter stays within its bound;
 - no cycle through non-terminal states (only state-preserving no-ops repeat);
 - every reachable state can still reach a terminal or owner-decision state.
 
-Every size tier is explored. Global law 10's impact ladder (who may merge which
+Every size tier is explored. Global law 4's impact ladder (who may merge which
 impact class, with which launcher receipt) is a separate finite decision,
 ``ladder_allows``, checked against its own independent spec by ``ladder_check``
 (CLI: ``ladder``); a merge edge is lawful only when both hold.
@@ -43,13 +43,13 @@ import sys
 from typing import NamedTuple
 
 MAX_ATTEMPTS = 3  # worker attempts before dead-letter
-MAX_FIXES = 3  # global law 11: three genuinely different attempts at a red check
+MAX_FIXES = 3  # global law 8: three genuinely different attempts at a red check
 MAX_REFRESHES = 3  # base churn beyond this parks rather than looping
-MAX_REVIEW_ROUNDS = 2  # global law 2d
-AGE_MINUTES = 3  # global law 2f
+MAX_REVIEW_ROUNDS = 2  # global law 3d
+AGE_MINUTES = 3  # global law 3f
 
 AUTHORITIES = ("free", "gated", "human-only", "none")
-# Global law 2g's size tiers, measured over changed lines outside tests (claude-config
+# Global law 3g's size tiers, measured over changed lines outside tests (claude-config
 # tools/estate_merge.py measures it; anything unmeasured is treated as the largest tier):
 #   tiny  - about 15 lines or fewer, no risky seam: no review, green proving checks and a
 #           regression test (the model's proof) carry it;
@@ -57,7 +57,7 @@ AUTHORITIES = ("free", "gated", "human-only", "none")
 #   large - above 50: the fresh-context review plus one cross-vendor lens;
 #   risky - a pair-keeping seam (security boundary, merge authority, deny floor, law, gate)
 #           at any size: the pair, and the proof route never stands in.
-# Law 2f: a head of 50 or fewer lines that touches no risky seam need not age.
+# Law 3f: a head of 50 or fewer lines that touches no risky seam need not age.
 SIZES = ("tiny", "small", "large", "risky")
 PAIR_SIZES = frozenset({"large", "risky"})
 AGING_EXEMPT = frozenset({"tiny", "small"})
@@ -137,13 +137,13 @@ MUTANT_SIZES = {
 class State(NamedTuple):
     phase: str
     authority: str
-    size: str = "large"  # global law 2g's tier for the change: an input, like authority
+    size: str = "large"  # global law 3g's tier for the change: an input, like authority
     # identities: the pushed SHA, the base it is measured against, and the logic version
     head: int = 0
     base: int = 0
     logic: int = 0
     pushed_head: int = -1
-    ready: bool = False  # published ready-for-review, never draft (global law 2e)
+    ready: bool = False  # published ready-for-review, never draft (global law 3e)
     # table bookkeeping; the spec never trusts these (an event-driven observer re-derives
     # each, and the evidence identities below must agree with it)
     proven: bool = False
@@ -155,9 +155,9 @@ class State(NamedTuple):
     ci_for: tuple = ()
     reviewed_logic: int = -1
     age_head: int = -1
-    oracle_for: int = -1  # the head an oracle proof (law 2g's proof route) passed at
+    oracle_for: int = -1  # the head an oracle proof (law 3g's proof route) passed at
     lens_logic: int = -1  # the logic version the cross-vendor lens last passed on
-    # law 2g's pair: the fresh review and the lens passed on one logic version. Once formed it
+    # law 3g's pair: the fresh review and the lens passed on one logic version. Once formed it
     # stays (the lens is owed once, not per push); until then the lens may run again.
     paired: bool = False
     # bounded counters
@@ -180,7 +180,7 @@ def _oracle_counts(s, mutants):
 
 
 def _gate_met(s, mutants):
-    """The review global law 2g's size tier owes is in hand (the table's view)."""
+    """The review global law 3g's size tier owes is in hand (the table's view)."""
     if s.size == "tiny" or _oracle_counts(s, mutants):
         return True
     lens_current = s.lens_logic == s.logic
@@ -301,7 +301,7 @@ def step(s, event, mutants=frozenset()):
         spent = s.review_rounds >= allowed
         fixed = s.fixed_since_verdict
         if event == "lens_pass" and not s.paired and s.lens_logic != s.logic:
-            # law 2g: one read-only cross-vendor lens on the same head as the fresh review,
+            # law 3g: one read-only cross-vendor lens on the same head as the fresh review,
             # once, not per push
             s = s._replace(
                 lens_logic=s.logic,
@@ -309,7 +309,7 @@ def step(s, event, mutants=frozenset()):
             )
             return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
         if event == "oracle_pass" and s.oracle_for != s.head:
-            # law 2g's proof route: an oracle passing at the exact head, a planted defect failing it
+            # law 3g's proof route: an oracle passing at the exact head, a planted defect failing it
             s = s._replace(oracle_for=s.head)
             return s._replace(phase="AgeGate") if _gate_met(s, mutants) else s
         if spent or (s.reviewed and event in REVIEW_VERDICTS):
@@ -332,7 +332,7 @@ def step(s, event, mutants=frozenset()):
             if rounds < allowed:
                 return _enter_fixing(s, review_rounds=rounds, reopened=reopen)
             return s._replace(phase="Parked", review_rounds=rounds)
-        # global law 2d: only a CRITICAL introduced by the fixes reopens, so it needs a round
+        # global law 3d: only a CRITICAL introduced by the fixes reopens, so it needs a round
         # behind it and a fix since that round's verdict
         introduced = s.review_rounds >= 1 and (fixed or "unfixed_critical" in mutants)
         if event == "review_critical" and (introduced or "early_critical" in mutants):
@@ -393,7 +393,7 @@ def _published_event(s, event, mutants):
         if s.refreshes >= MAX_REFRESHES:
             return s._replace(phase="Parked")
         if event == "retarget_semantic":
-            # Same head, new base that interacts with the change: global law 2g owes a review.
+            # Same head, new base that interacts with the change: global law 3g owes a review.
             keep_review = "semantic_retarget_keeps_review" in mutants
             return s._replace(
                 phase="Proving",
@@ -414,7 +414,7 @@ def _published_event(s, event, mutants):
                 proven=s.proven and keep,
                 ci=s.ci if keep else "none",
             )
-        # A merge commit from the base is a new pushed head. Global law 2g keeps the review
+        # A merge commit from the base is a new pushed head. Global law 3g keeps the review
         # unless the new base brings a conflict, semantic interaction or new logic.
         logic_changed = (
             event == "refresh_conflict" and "conflict_keeps_review" not in mutants
@@ -463,7 +463,7 @@ def observe(o, event):
     moved = head_moved or event in BASE_EVENTS
     return Observer(
         rounds=min(o.rounds + (event in REVIEW_VERDICTS), OBSERVED_ROUND_CAP),
-        # global law 2d: only a CRITICAL introduced by fixes, i.e. after a first round, reopens
+        # global law 3d: only a CRITICAL introduced by fixes, i.e. after a first round, reopens
         criticals=min(
             o.criticals + (event == "review_critical" and o.rounds >= 1 and o.fixed), 2
         ),
@@ -518,7 +518,7 @@ def merge_violations(s, successor, o):
         reasons.append("no proof for the exact head and base")
     if not o.green or s.ci_for != current:
         reasons.append("no green CI for the exact head and base")
-    # Law 2g: a tiny change owes no review; an oracle at the exact head stands in for review
+    # Law 3g: a tiny change owes no review; an oracle at the exact head stands in for review
     # outside a pair-keeping seam; a small change owes the fresh-context review; a large or
     # risky one owes that review plus the cross-vendor lens.
     proof_route = s.size != "risky" and o.oracle and s.oracle_for == s.head
@@ -527,7 +527,7 @@ def merge_violations(s, successor, o):
             reasons.append("current logic was never reviewed")
         if s.size in ("large", "risky") and not (o.paired and s.paired):
             reasons.append("the review and the cross-vendor lens never met on one head")
-    # Law 2f: only a head of about 50 lines or fewer touching no risky seam need not age.
+    # Law 3f: only a head of about 50 lines or fewer touching no risky seam need not age.
     if s.size not in ("tiny", "small") and (
         o.age < AGE_MINUTES or s.age_head != s.head
     ):
@@ -747,13 +747,13 @@ def model_check(mutants=frozenset(), sizes=SIZES):
     }
 
 
-# -- global law 10's impact ladder ------------------------------------------------
+# -- global law 4's impact ladder ------------------------------------------------
 # Who may merge which impact class (owner decision 2026-12-18). Inputs are abstract: the model
 # family, its runtime, the impact class tools/estate_merge.py measures from the paths and
 # seams the head changes (never the model's word), whether the launcher's receipt names that
-# model and runtime, the session role, and whether law 2g's review pair has passed.
+# model and runtime, the session role, and whether law 3g's review pair has passed.
 LADDER_MODELS = (
-    "strong",  # every model law 10 lets merge every class (Fable, Opus, GPT-6.x, Gemini 4)
+    "strong",  # every model law 4 lets merge every class (Fable, Opus, GPT-6.x, Gemini 4)
     "wonder-full",
     "wonder",
     "deepseek",
@@ -815,7 +815,7 @@ def ladder_allows(model, runtime, impact, receipt, role, pair, mutants=frozenset
     return True
 
 
-# Written from law 10's text, not from the table, with one rule the law leaves to the tool: a strong
+# Written from law 4's text, not from the table, with one rule the law leaves to the tool: a strong
 # model on a receipt runtime (muse, opencode, vibe) merges only with its launcher's receipt, because
 # there the receipt is what names the model at all (tools/estate_merge.py check_ladder).
 LAW10_CLASSES = {
@@ -829,7 +829,7 @@ NEVER_MERGE = frozenset({"spark", "mistral-nano", "glm", "local"})
 
 
 def ladder_violations(model, runtime, impact, receipt, role, pair):
-    """Why law 10 forbids this merge; empty when it is lawful."""
+    """Why law 4 forbids this merge; empty when it is lawful."""
     cls = "high" if impact == "unmeasured" else impact  # unmeasured or unsure is high
     if model in NEVER_MERGE:
         return [f"{model} never merges"]
@@ -940,7 +940,7 @@ def main(argv=None):
     trc.add_argument("--seed", type=int, default=0)
     trc.add_argument("--authority", choices=AUTHORITIES)
     trc.add_argument("--size", choices=SIZES)
-    lad = sub.add_parser("ladder", help="check law 10's impact ladder against the law")
+    lad = sub.add_parser("ladder", help="check law 4's impact ladder against the law")
     lad.add_argument(
         "--mutant", action="append", choices=sorted(LADDER_MUTANTS), default=[]
     )

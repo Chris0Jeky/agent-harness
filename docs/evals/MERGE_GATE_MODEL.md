@@ -2,7 +2,7 @@
 
 Status: implemented, experimental, 2026-09-27. Tool: `scripts/merge_gate_model.py`.
 For: the finite merge state machine in the private control plane (v3), and the estate laws
-it must obey (`rules/laws.md` 2, 10 and 11). Parent epic: [#299](https://github.com/Chris0Jeky/agent-harness/issues/299)
+it must obey (`rules/laws.md` laws 3, 4 and 8). Parent epic: [#299](https://github.com/Chris0Jeky/agent-harness/issues/299)
 (a deterministic oracle that may gate; see [MERGE_BOUNDARY](MERGE_BOUNDARY.md)).
 
 The merge gate is currently enforced by model instructions and coordinator prose. The research
@@ -14,7 +14,7 @@ The durable control plane imports nothing from here; it replays the conformance 
 ## What `check` proves
 
 For all four merge authorities (`free`, `gated`, `human-only`, `none`) and all four of global law
-2g's size tiers, every reachable state is explored in product with an observer (below): 641,327
+3g's size tiers, every reachable state is explored in product with an observer (below): 641,327
 nodes, 2,228,132 transitions and 6,681 merge edges at this commit, in about 30 seconds.
 
 The size tier is an input, like authority, measured over changed lines outside tests by
@@ -26,7 +26,7 @@ the estate merge tool, `tools/estate_merge.py` (anything unmeasured counts as th
   The pair, and the proof route never stands in.
 
 Outside `risky`, an oracle proof at the exact head (`oracle_pass`) stands in for review. `tiny` and
-`small` need not age (global law 2f); `large` and `risky` age three minutes.
+`small` need not age (global law 3f); `large` and `risky` age three minutes.
 
 1. **No illegal merge.** Every merge edge satisfies `merge_violations`. Each of its rules needs
    two facts to agree: the observer's event-derived fact, and the table's evidence identity for
@@ -40,7 +40,7 @@ Outside `risky`, an oracle proof at the exact head (`oracle_pass`) stands in for
    - the head aged three minutes, unless the tier is `tiny` or `small`;
    - review rounds within the ceiling;
    - the merged SHA equal to the head.
-2. **Review ceiling.** Rounds never exceed two, plus the single reopen that global law 2d grants a new
+2. **Review ceiling.** Rounds never exceed two, plus the single reopen that global law 3d grants a new
    CRITICAL introduced by fixes.
 3. **Bounded counters.** Worker attempts are at most 3, fixes at most 3, base refreshes at most
    3, and review rounds as above. Counters are checked on every successor before terminal
@@ -56,7 +56,7 @@ Outside `risky`, an oracle proof at the exact head (`oracle_pass`) stands in for
 review round, or an age that survives a push, would otherwise look lawful. The observer is a
 small automaton driven only by the accepted event stream:
 - review verdicts are counted, and a CRITICAL counts toward the reopen only when it is
-  "introduced by the fixes" (global law 2d): after a first round, and with a fix since that round's
+  "introduced by the fixes" (global law 3d): after a first round, and with a fix since that round's
   verdict. A CRITICAL on a round that reviewed only a base change cannot reopen; the table
   refuses it too, so such a round can only pass or park;
 - aging restarts when a head-changing event fires and again when that head is published, so a
@@ -79,7 +79,7 @@ unless listed), which keeps the whole proof to a few minutes; the baseline explo
 - `age_kept_on_push`, `uncounted_review`, `changes_reopen` and `conflict_keeps_review`;
 - `semantic_retarget_keeps_review`, `early_critical`, `tick_before_push` and `unfixed_critical`;
 - `pair_skipped`, `aging_exempt_large`, `oracle_on_seam`, `stale_oracle`, `lens_replaces_review`,
-  `tiny_skips_checks` and `unpaired_lens` (global law 2g's size tiers and proof route, 2f's exemption).
+  `tiny_skips_checks` and `unpaired_lens` (global law 3g's size tiers and proof route, 3f's exemption).
 
 The third group are bookkeeping slips that the first version of this checker certified as
 lawful. A fresh-context review found them, and the observer now catches them. The last group
@@ -101,15 +101,15 @@ property the exhaustive search relies on.
 Writing the laws as a machine surfaced cases the prose leaves implicit:
 
 - **Unreviewable logic parks on a seam.** Suppose round 1 requests changes, round 2 passes, and
-  CI then goes red. A fix that changes logic would need a third review, which global law 2d
+  CI then goes red. A fix that changes logic would need a third review, which global law 3d
   forbids. On a pair-keeping seam publishing it parks the PR; elsewhere only an oracle proof at
   the new head can carry it. A *mechanical* fix keeps the review and can still ship, and a lens
   still owed needs no round. The first run of the checker found this path as a ceiling violation.
 - **Retarget versus refresh.** A retarget moves the base under the same head. It needs fresh
   proof and CI, but it keeps the review and the aging clock (paused while the new base is
   re-proved, which only delays a lawful merge). A merge-commit refresh is a new
-  pushed head, so its aging restarts (global law 2f). It keeps the review *unless* the new base brings
-  a conflict, semantic interaction or new logic: global law 2g's exception is the `refresh_conflict`
+  pushed head, so its aging restarts (global law 3f). It keeps the review *unless* the new base brings
+  a conflict, semantic interaction or new logic: global law 3g's exception is the `refresh_conflict`
   event. Such a refresh after the last round parks. A retarget whose new base interacts
   semantically with the change (`retarget_semantic`) likewise owes a fresh review, while the
   head, and so its aging clock, stays.
@@ -117,16 +117,16 @@ Writing the laws as a machine surfaced cases the prose leaves implicit:
   unbounded cycle. The model parks after three refreshes. The laws name no such bound; the
   control plane should adopt one or name its own.
 - **"A third review round is structurally impossible"** (a #432 qualification canary) is
-  true except for global law 2d's one CRITICAL reopen. The model follows the law: the third round
+  true except for global law 3d's one CRITICAL reopen. The model follows the law: the third round
   exists only through that reopen, and a second reopen parks.
 - **Non-free authority never merges autonomously.** `gated`, `human-only` and `none` reach
   `OwnerBlocked` with every proof in hand, so the owner's decision is the only exit.
 
-## Law 10's impact ladder
+## Law 4's impact ladder
 
 `ladder [--all-mutants]` checks a separate finite decision, `ladder_allows`, which mirrors
 the estate merge tool, `tools/estate_merge.py` `check_ladder`, against `ladder_violations`, written from
-law 10's text, over every input: model family (any strong model, Wonder Full, Wonder, DeepSeek,
+law 4's text, over every input: model family (any strong model, Wonder Full, Wonder, DeepSeek,
 Mistral Flash, Ember, and Spark, Mistral Nano, GLM and local models, which never merge), runtime,
 impact class (`unmeasured` is high), launcher receipt (matching, none, mismatched), session role
 and whether the review pair passed: 2,880 cases. It proves no unlawful merge and no lawful refusal,
@@ -134,7 +134,7 @@ and seven mutants (`ember_medium`, `never_rung_merges`, `receipt_unchecked`, `un
 `high_without_driver`, `high_without_pair`, `strong_unreceipted`) must each fail.
 A merge is lawful only when both the gate (above) and the ladder allow it.
 
-Not modelled: law 10's Haiku 5.5 exception (xhigh or max, as a driver, the no-review tier only).
+Not modelled: law 4's Haiku 5.5 exception (xhigh or max, as a driver, the no-review tier only).
 `tools/estate_merge.py` names Haiku as a strong driver, so the tool does not enforce that
 narrower rung today.
 
@@ -209,7 +209,7 @@ stateDiagram-v2
   establish.
 - Size is fixed per run. A fix that grows a `small` change past 50 lines is a new run at the
   larger tier in practice; the model does not move a change between tiers mid-run.
-- One PR at a time. Stacked-PR ordering (global law 4), post-merge late-comment reconciliation (global law 2h)
+- One PR at a time. Stacked-PR ordering (global law 10), post-merge late-comment reconciliation (global law 3h)
   and cross-PR interference are not modelled.
 - The bounds are the laws' where the laws name one. The refresh bound and the dead-letter
   attempt count are this model's proposals.
