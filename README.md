@@ -47,6 +47,7 @@ python3 harness.py audit . --offline
 python3 harness.py doctor
 python3 harness.py doctor --repo . --offline
 python3 harness.py worktrees --repo . --json
+python3 scripts/estate_conformance.py PATH/TO/repo --json
 ```
 
 `audit . --offline` checks local declarations without remote lookups. Expect remote-dependent facts, such as default-branch protection, to remain `UNPROVEN`. Read the findings as well as the exit status.
@@ -138,6 +139,10 @@ Future Codex skill backups go under `<codex-home>/backups/<timestamp>/skills/`, 
 The lease is cooperative. `worktree-lease --action acquire` writes a short-lived record in that linked worktree's Git administrative directory, scoped to one physical common-Git directory and worktree path. The claimant is a self-declared session id, not an authenticated principal. Creation refuses an existing lease. The same claimant may renew or release. An expired lease is replaceable only with `acquire --replace-stale`.
 
 `--apply` requires `--refresh`, the same `--claimant`, at least ten seconds left on the lease, and a fingerprint whose monotonic age and suspend-inclusive UTC age are both at most 60 seconds. UTC clock rollback fails closed. Apply holds the per-worktree mutation lock from the last lease check through removal. The only destructive command is plain `git worktree remove` of the canonical path. There is no `--force`, no branch deletion, and no `git worktree prune`. Dirty, ignored, mode-only (POSIX), detached, reflog, and `ORIG_HEAD` states block removal. `--json` schema version 3 carries the preservation evidence. The lease cannot see a process that ignores it.
+
+### Conformance
+
+`scripts/estate_conformance.py <repo> [--json] [--reviewed-since YYYY-MM-DD]` audits one checkout's governance against the estate contract, offline and read-only: banned or retired model ids, a merge route other than `estate_merge.py`, a review rule that contradicts law 2g, committed `bypassPermissions`, a missing, invalid or stale tier declaration, a missing `AGENTS.md`, and open human-action items with no inbox reference or expiry. `merge: free` is the default and never a finding. Dated history, tests and fixtures are excluded, and model ids outside agent surfaces are reported low for a human to classify (an app's own LLM setting is not an agent pin). Exit 0 is clean, 1 has findings, 2 could not audit. Rules and exclusions: [SPECS §9.2](SPECS.md#92-estate-conformance-audit).
 
 ### Floor limits
 
