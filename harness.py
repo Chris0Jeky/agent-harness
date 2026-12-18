@@ -702,16 +702,25 @@ def worktree_git_runner(
     spawn_argv, failure = probe_spawn_argv(command, worktree_git_environment())
     if failure:
         return subprocess.CompletedProcess(command, 127, "", failure)
+    # Bytes in, decoded here: under `text=True` Windows decodes in reader
+    # threads with the locale code page, so a UTF-8 path byte such as 0x81
+    # killed the thread and returned `stdout=None` with exit 0. Git emits
+    # paths as UTF-8; anything that is not UTF-8 fails closed as exit 125.
     try:
-        return subprocess.run(
+        raw = subprocess.run(
             spawn_argv,
             cwd=cwd,
             capture_output=True,
-            text=True,
-            input=stdin_text,
+            input=None if stdin_text is None else stdin_text.encode("utf-8"),
             check=False,
             timeout=WORKTREE_GIT_TIMEOUT_SECONDS,
             env=worktree_git_environment(),
+        )
+        return subprocess.CompletedProcess(
+            command,
+            raw.returncode,
+            raw.stdout.decode("utf-8"),
+            raw.stderr.decode("utf-8", errors="replace"),
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(command, 124, "", "command timed out")
