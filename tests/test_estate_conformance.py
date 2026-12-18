@@ -83,6 +83,8 @@ DRIFTED = {
         # a deeper heading ends a Never list; a setext heading ends a record section
         "\n## Never\n\n- squash\n\n### Instead\n\nLand with gh pr merge 9.\n"
         "\n## Changelog\n\n- x\n\nUsage\n-----\n\nRun gh pr merge 10.\n"
+        # a record word followed by more words is a runbook, not a record
+        "\n## Incident response\n\n### Hotfix\n\nMerge with gh pr merge 11.\n"
     ),
     # A task runner runs its strings: package.json is not a data file.
     "package.json": '{"scripts": {"land": "gh pr merge --merge"}}\n',
@@ -90,9 +92,13 @@ DRIFTED = {
         '#!/bin/sh\ntest -z "$BLOCKERS" && gh pr merge 42\n'
         "gh pr merge 43 # Bash(gh pr merge:*)\n"
         'run "gh pr merge 44"\n'
+        # a deny word inside another word is no deny list
+        'NONBLOCKING = "gh pr merge --auto"\n'
     ),
     # A shell comment inside a code fence is not a heading: the route after it still binds.
-    "agents/land.md": "Land it:\n\n```sh\n# History of the queue\ngh pr merge 7 --merge\n```\n",
+    "agents/land.md": "Land it:\n\n```sh\n# History of the queue\ngh pr merge 7 --merge\n```\n"
+    # a nested fence: the inner ```sh opens nothing and the outer closer ends it
+    "\n````md\n```sh\n```\n# History\n````\n\nRun gh pr merge 8.\n",
     # Reviewed exceptions: one used, one unused, one with no reason.
     ".github/workflows/sync.yml": 'run: gh pr merge "$N" --merge --match-head-commit "$H"\n',
     # Written over several lines, the allow file quotes the route it covers: never a finding.
@@ -187,6 +193,9 @@ EXPECTED_DRIFTED = {
     ("merge-route", "agents/heads.md", 7, "high"),
     ("merge-route", "agents/heads.md", 19, "high"),
     ("merge-route", "agents/heads.md", 28, "high"),
+    ("merge-route", "agents/heads.md", 34, "high"),
+    ("merge-route", "scripts/cond.sh", 5, "high"),
+    ("merge-route", "agents/land.md", 14, "high"),
     ("merge-route", "agents/ship.md", 2, "high"),
     ("merge-route", "package.json", 1, "high"),
     ("merge-route", "scripts/cond.sh", 2, "high"),
@@ -246,6 +255,7 @@ CLEAN = {
         'MERGE_DENY = "Bash(gh pr merge:*)"\n'
         'BLOCKED = ["gh pr merge"]\n'
         'PROMPT = "You may not merge: never run `gh pr merge` in this turn."\n'
+        "# never call gh pr merge from this loop: estate_merge owns the merge\n"
     ),
     "prompts/OVERSEER.md": (
         "## Never\n\n- Squash-merge.\n- Merge with `gh pr merge --admin`.\n- Use gpt-6.1-sol.\n\n"
@@ -470,6 +480,10 @@ MUTANTS = {
         lambda m: re.compile(r"(?<![\w/.-])merg(?:e|es|ed|ing)\b(?![-./]\w)", re.I),
     ),
     "allow: the allow file audits itself": ("SELF_FILES", lambda m: ()),
+    "precision: a prohibition in a code comment ignored": (
+        "COMMENT_LINE",
+        lambda m: NEVER,
+    ),
     "allow: an empty match accepted": (
         "_valid_match",
         lambda m: lambda match: match is None or isinstance(match, str),

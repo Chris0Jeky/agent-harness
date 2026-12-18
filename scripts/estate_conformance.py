@@ -302,11 +302,12 @@ ESTATE_MERGE_GLOSS = re.compile(
 
 # A doc section that records what was, or lists what is forbidden, is not an instruction to do it.
 # The record word opens the heading ("## History", "## 3. Release notes 1.2"), never sits inside one
-# ("## Preserve commit history"); a prohibition heading is the prohibition alone ("## Never:"), never a
+# ("## Preserve commit history") and is the whole heading but a version or date ("## Incident
+# response" is a runbook); a prohibition heading is the prohibition alone ("## Never:"), never a
 # sentence ("## Never squash" forbids one method, not every instruction under it).
 RECORD_HEADING = re.compile(
     r"^(#{1,6})\s+(?:[\d.)]+\s*)?(?:change\s?log|history|release notes|what changed|retro\w*|"
-    r"post-?mortems?|incidents?|decision log|timeline|archive)\b",
+    r"post-?mortems?|incidents?|decision log|timeline|archive)\b\s*:?\s*(?:\(?v?[\d.-]+\)?)?\s*$",
     re.IGNORECASE,
 )
 PROHIBITION_HEADING = re.compile(
@@ -314,7 +315,7 @@ PROHIBITION_HEADING = re.compile(
     re.IGNORECASE,
 )
 HEADING = re.compile(r"^(#{1,6})\s")
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 # A setext underline makes the text line above it a heading: === level 1, --- level 2.
 SETEXT = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # A prohibition section is a list; any heading after it, deeper ones too, starts new guidance.
@@ -376,6 +377,10 @@ EXECUTABLE_CONFIG = (
     "bitbucket-pipelines.yml",
     ".pre-commit-config.yaml",
     "lefthook.yml",
+    ".travis.yml",
+    "appveyor.yml",
+    "cloudbuild.yaml",
+    "composer.json",
     ".circleci/*",
     ".buildkite/*",
     ".github/*",
@@ -404,7 +409,8 @@ PRECONDITION = re.compile(
 )
 # A deny or block list's own key, the literal holding the route following it: BLOCKED = ["gh pr merge"].
 GUARD_CONTEXT = re.compile(
-    r"[\w.]*(?:deny|denied|denies|block\w*|forbid\w*|disallow\w*|reject\w*|refus\w*|tripwire)[\w.]*"
+    r"(?:[\w.]*_|\b)(?:deny|denied|denies|block\w*|forbid\w*|disallow\w*|reject\w*|refus\w*|tripwire)"
+    r"[\w.]*"
     r"[\"']?\s*[:=]\s*[\[({]?\s*(?:[\"'][^\"']*[\"']\s*,\s*)*$",
     re.IGNORECASE,
 )
@@ -412,6 +418,7 @@ PROHIBITION = re.compile(
     r"\b(?:never|must not|may not|do not|don't|cannot|forbid\w*|prohibit\w*)\b",
     re.IGNORECASE,
 )
+COMMENT_LINE = re.compile(r"^\s*(?:#|//)")
 # Law 2g's own no-review tier is lawful wording, not a contradiction.
 SIZE_TIER = re.compile(
     r"\b15\b|size tier|no-review tier|\b2g\b|proof route|oracle", re.IGNORECASE
@@ -671,8 +678,14 @@ class Audit:
             structured = number <= frontmatter_end or kind in ("config", "script")
             if kind == "doc":
                 marker = FENCE.match(line)
-                if marker and (fence is None or marker.group(1).startswith(fence)):
-                    fence = None if fence else marker.group(1)[:3]
+                if marker and fence is None:
+                    fence = marker.group(1)
+                elif (
+                    marker
+                    and marker.group(1).startswith(fence)
+                    and not marker.group(2).strip()
+                ):
+                    fence = None  # a closer: the opener's character, as long, no info string
                 heading = None if fence or marker else HEADING.match(line)
                 level, title = 0, line
                 if heading:
@@ -817,6 +830,9 @@ class Audit:
         # In code, only a string literal is data: a deny list's entry (BLOCKED = ["gh pr merge"]) or
         # a prompt that forbids the route ("never run `gh pr merge`"). A command is never excused,
         # whatever words surround it (test -z "$BLOCKERS" && gh pr merge).
+        # A comment line is prose: a prohibition before the route excuses it there too.
+        if COMMENT_LINE.match(line) and PROHIBITION.search(line[sentence_begin:start]):
+            return True
         opened = _literal_start(line, start)
         if opened is None:
             return False
