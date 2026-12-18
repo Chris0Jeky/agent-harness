@@ -557,8 +557,15 @@ MUSE_RESTRICTION = re.compile(
     r"disallow\w*|exclud\w*|private|sensitive|client)\b",
     re.IGNORECASE,
 )
+MUSE_NAME = re.compile(r"\b(?:muse|meta|spark|ember|wonder)\b", re.IGNORECASE)
+OTHER_PROVIDER = re.compile(
+    r"\b(?:grok|opencode|glm|deepseek|mistral|vibe|qwen|codex|gemini|claude)\b",
+    re.IGNORECASE,
+)
 MUSE_FACT = re.compile(
-    r"\bretired\b|\b(?:has|have|with)\s+no\s+contributor\b", re.IGNORECASE
+    r"\bretired\b|\b(?:has|have|with)\s+no\s+contributor\b"
+    r"|\b(?:never|not|no\s+longer|doesn't|does\s+not)\s+trains?\s+on\b",
+    re.IGNORECASE,
 )
 # A fallback declares its mode on the line above it (owner decision 2026-12-18):
 # `# fallback: <id> <fail-closed|fail-open-alarm> - <why>`.
@@ -1113,7 +1120,12 @@ class Audit:
 
     def _long_aging(self, rel, number, line):
         found = LONG_AGING.search(line)
-        if found and REVIEW_CONTEXT.search(line) and not owner_dated(line):
+        if (
+            found
+            and REVIEW_CONTEXT.search(line)
+            and not PROHIBITION.search(line[: found.start()])
+            and not owner_dated(line)
+        ):
             self.add(
                 "local-restriction",
                 rel,
@@ -1127,7 +1139,11 @@ class Audit:
         found = MUSE_TRAINING.search(line)
         if (
             found
-            and MUSE_RESTRICTION.search(line)
+            # the restriction is the line's, not the training clause's own "never trains on"
+            and MUSE_RESTRICTION.search(
+                line[: found.start()] + " " + line[found.end() :]
+            )
+            and (MUSE_NAME.search(line) or not OTHER_PROVIDER.search(line))
             and not MUSE_FACT.search(line)
             and not ISO_DATE.search(line[: found.start()])
         ):

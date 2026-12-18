@@ -265,10 +265,13 @@ CLEAN = {
     "agents/age2.md": (
         "PR heads age 10 minutes before merge (owner decision 2026-11-02).\n"
         "The scheduler ages queued jobs 10 minutes.\n"
+        "Never require PR heads to age 10 minutes before merge.\n"
     ),
     "agents/muse2.md": (
         "Muse Ember, Wonder and Wonder Full have no Contributor mode; the Spark contributor"
         " model is retired.\nUse Muse like any provider.\n"
+        "Never enable contributor mode for Grok.\n"
+        "Muse never trains on private code.\n"
     ),
     "scripts/fallbacks2.py": (
         "# fallback: cache-warm fail-open-alarm - a cold cache only slows the next run\n"
