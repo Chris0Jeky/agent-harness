@@ -4,6 +4,7 @@ import contextlib
 from datetime import date
 import importlib.util
 import io
+import fnmatch
 import json
 from pathlib import Path
 import re
@@ -34,7 +35,7 @@ DRIFTED = {
     "CLAUDE.md": "Typo fixes may merge with no review.\n",
     "docs/agentic/REVIEW.md": (
         "Post `@codex review` on every push.\n"
-        "Heads must age 15 minutes before merging.\n"
+        "Heads must age 1 minute before merging.\n"
         "Allow up to four review rounds.\n"
         "Wait for the Codex review before merging.\n"
     ),
@@ -65,6 +66,39 @@ DRIFTED = {
         "#!/bin/sh\n"
         "estate_merge.py 42 || gh pr merge 42\n"
         "gh api -X PUT repos/o/r/pulls/${PR}/merge\n"
+        'gh pr merge 42 || echo "not merged, blocked"\n'  # words after the route excuse nothing
+    ),
+    # A product doc that names a route is reported low, for a human to classify.
+    "docs/GUIDE.md": "Merge with `gh pr merge --merge` once green.\n",
+    # A sentence that opens with a merge and then waives review still binds.
+    "agents/ship.md": "Merge when checks pass. No review rounds, no reviewer.\n",
+    # Reviewed exceptions: one used, one unused, one with no reason.
+    ".github/workflows/sync.yml": 'run: gh pr merge "$N" --merge --match-head-commit "$H"\n',
+    ".agent-harness/conformance-allow.json": json.dumps(
+        {
+            "allow": [
+                {
+                    "rule": "merge-route",
+                    "path": ".github/workflows/*.yml",
+                    "match": "--match-head-commit",
+                    "reason": "bot merge of generated sites",
+                    "decided": "2026-12-18",
+                },
+                {
+                    "rule": "banned-model",
+                    "path": "nowhere/*.md",
+                    "reason": "stale",
+                    "decided": "2026-12-01",
+                },
+                {"rule": "merge-route", "path": "docs/*.md", "decided": "2026-12-18"},
+                {
+                    "rule": "merge-route",
+                    "path": "docs/*.md",
+                    "reason": "r",
+                    "decided": "soon",
+                },
+            ]
+        }
     ),
     ".muse/agents.json": '{"agents": {"scout": {"model":"haiku"}}}\n',
     ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
@@ -115,6 +149,12 @@ EXPECTED_DRIFTED = {
     # Naming the tool excuses nothing else on the line.
     ("merge-route", "scripts/land.sh", 2, "high"),
     ("merge-route", "scripts/land.sh", 3, "high"),
+    ("merge-route", "scripts/land.sh", 4, "high"),
+    ("merge-route", "docs/GUIDE.md", 1, "low"),
+    ("merge-route", "agents/ship.md", 1, "high"),
+    ("allow-unused", ".agent-harness/conformance-allow.json", 0, "low"),
+    ("allowed", ".github/workflows/sync.yml", 1, "high"),
+    ("allow-invalid", ".agent-harness/conformance-allow.json", 0, "medium"),
     ("banned-model", ".muse/agents.json", 1, "high"),  # compact JSON
     ("banned-model", ".claude/agents/bom.md", 3, "high"),  # frontmatter behind a BOM
 }
@@ -157,6 +197,30 @@ CLEAN = {
         "The lens is gpt-6.3-astra.\nDesign goes to claude-fable-5-2.\nOpus 5.5 drives.\n"
     ),
     "scripts/commit.sh": '#!/bin/sh\ngit commit -m "sonnet cleanup"\ncodex exec -m gpt-6.3-astra\n',
+    # Precision: data, permission rules, deny lists, guards, file names, records, prohibitions.
+    "registry/atlas.json": '{"anchor": "gh pr merge", "label": "squash merge"}\n',
+    "tools/controller.py": (
+        'MERGE_DENY = "Bash(gh pr merge:*)"\n'
+        'BLOCKED = ["gh pr merge"]\n'
+        'PROMPT = "You may not merge: never run `gh pr merge` in this turn."\n'
+    ),
+    "prompts/OVERSEER.md": (
+        "## Never\n\n- Squash-merge.\n- Merge with `gh pr merge --admin`.\n- Use gpt-6.1-sol.\n\n"
+        "## Always\n\n- Merge through estate_merge.py.\n"
+    ),
+    "prompts/SWARM.md": (
+        "Immediately before every `git push`, `gh pr create` and `gh pr merge`, run the estop check.\n"
+    ),
+    "skills/lane/resume.md": (
+        "[gate-and-merge.md](gate-and-merge.md): a row with `review unrecorded` has no review yet; check mergeability.\n"
+    ),
+    "skills/lane/leases.md": "The cpu queue ages waiters 1 min at a time.\n",
+    "skills/lane/settings.md": "The settings list `Bash(gh pr merge:*)` under permissions.\n",
+    "docs/releases/V1.md": "The v1 release merged with `gh pr merge --admin` on hosted CI.\n",
+    "docs/agentic/STATUS.md": (
+        "# Status\n\n## Changelog\n\n- Moved reviews off Sonnet 4.6.\n- Ran `gh pr merge --squash` once.\n"
+        "\n## Routing\n\nOpus 5.5 drives.\n"
+    ),
 }
 
 
@@ -182,7 +246,7 @@ def make_repo(root: Path, files: dict) -> Path:
 def keyed(report):
     return {
         (f["rule"], f["path"], f["line"], f["severity"]) for f in report["findings"]
-    }
+    } | {("allowed", f["path"], f["line"], f["severity"]) for f in report["allowed"]}
 
 
 class ConformanceFixtureTests(unittest.TestCase):
@@ -202,7 +266,13 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertEqual(keyed(report), EXPECTED_DRIFTED)
         self.assertFalse(report["ok"])
         self.assertEqual(report["schema"], "estate-conformance/1")
-        self.assertEqual(sum(report["counts"].values()), len(EXPECTED_DRIFTED))
+        # two invalid allow entries share one key; allowed findings carry their own key
+        self.assertEqual(sum(report["counts"].values()), len(EXPECTED_DRIFTED) - 1 + 1)
+        # the reviewed exception moved the bot merge out of the findings, with its reason
+        self.assertEqual(
+            [(f["path"], f["allowed_by"]["decided"]) for f in report["allowed"]],
+            [(".github/workflows/sync.yml", "2026-12-18")],
+        )
 
     def test_lawful_text_history_tests_and_free_merge_are_clean(self):
         report = self.run_audit(self.clean)
@@ -333,6 +403,58 @@ def _noop(self, *args, **kwargs):
 
 
 MUTANTS = {
+    "precision: record headings ignored": ("RECORD_HEADING", lambda m: NEVER),
+    "precision: prohibition headings ignored": ("PROHIBITION_HEADING", lambda m: NEVER),
+    "precision: merge context matches file names": (
+        "MERGE_CONTEXT",
+        lambda m: re.compile(r"\bmerg\w*", re.IGNORECASE),
+    ),
+    "precision: guards on a merge read as routes": ("PRECONDITION", lambda m: NEVER),
+    "precision: permission rules read as routes": (
+        "PERMISSION_PATTERN",
+        lambda m: NEVER,
+    ),
+    "precision: deny lists read as routes": ("GUARD_CONTEXT", lambda m: NEVER),
+    "precision: code prohibitions read as routes": ("PROHIBITION", lambda m: NEVER),
+    "precision: data files scanned for routes": (
+        "DATA_SUFFIXES",
+        lambda m: ("x.none",),
+    ),
+    "precision: release notes read as living": (
+        "HISTORY_SEGMENTS",
+        lambda m: m.HISTORY_SEGMENTS - {"releases"},
+    ),
+    "precision: queue aging read as a merge floor": (
+        "REVIEW_CONTEXT",
+        lambda m: re.compile(r""),
+    ),
+    "precision: product docs keep high severity": (
+        "PRODUCT_DOC_LOW",
+        lambda m: frozenset(),
+    ),
+    "precision: a trailing negation excuses a scripted gh pr merge": (
+        "UNEXCUSED_IN_CODE",
+        lambda m: (),
+    ),
+    "allow: path glob ignored": (
+        "_allow_matches",
+        lambda m: lambda entry, finding: entry["rule"] == finding["rule"]
+        and (entry.get("match") is None or entry["match"] in finding["excerpt"]),
+    ),
+    "allow: match substring ignored": (
+        "_allow_matches",
+        lambda m: lambda entry, finding: entry["rule"] == finding["rule"]
+        and fnmatch.fnmatchcase(finding["path"], entry["path"]),
+    ),
+    "allow: reason not required": (
+        "ALLOW_REQUIRED",
+        lambda m: ("rule", "path", "decided"),
+    ),
+    "allow: decision date not checked": ("_iso_date", lambda m: lambda value: True),
+    "allow: unused entries not reported": (
+        "_report_unused",
+        lambda m: lambda run, entries, used: None,
+    ),
     "banned: superseded Codex ids dropped": (
         "BANNED_MODELS",
         lambda m: m.BANNED_MODELS[1:],

@@ -11,20 +11,35 @@ Rules (ids are stable; the JSON names them):
   but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
 - ``retired-model``: a retired model (Sonnet, Opus before 5.5, Luna, the Spark contributor).
 - ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
-  (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review).
+  (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review). High
+  only where agents take instructions (agent surfaces, scripts, workflows); a product doc that
+  describes a route is low; data files, permission patterns (``Bash(gh pr merge:*)``), guards
+  ("before every ``gh pr merge``, check ...") and deny lists are not routes.
 - ``review-rule``: a review rule that contradicts law 2g/2f (a per-push ``@codex review``,
-  waiting on Codex as a gate, more than two review rounds, an aging floor other than 3 min).
+  waiting on Codex as a gate, more than two review rounds, a merge aging floor under 3 min).
 - ``bypass-permissions``: committed Claude settings that select ``bypassPermissions``.
 - ``tier-missing`` / ``tier-invalid`` / ``tier-stale``: no tier declaration, an unreadable or
   out-of-schema one, or a ``last_reviewed`` older than the window.
 - ``agents-missing``: no root ``AGENTS.md``.
 - ``human-todo-untracked``: an open HUMAN_TODO item with no inbox reference and no expiry.
+- ``allow-invalid`` / ``allow-unused``: an entry of the repository's reviewed-exception file
+  (``.agent-harness/conformance-allow.json``) with no reason or date, or one nothing matched.
 
 ``merge: free`` is the estate default and never a finding; only ``gated``/``human-only``
 tighten it. Dated history is excluded: archive, legacy, changelog, ledger and dated paths,
 tests and fixtures, and in prose any line carrying an ISO date or describing the ban itself
-(retired, banned, never ...). Structured pins (frontmatter ``model:``, a config ``model`` key)
+(retired, banned, never ...), and doc sections under a record heading (Changelog, History,
+Release notes, Incidents ...) or a prohibition heading (Never, Do not ...). Structured pins (frontmatter ``model:``, a config ``model`` key)
 are never excluded by wording. Suppressed prose hits are counted, not hidden.
+
+Reviewed exceptions live in ``.agent-harness/conformance-allow.json``::
+
+    {"allow": [{"rule": "merge-route", "path": ".github/workflows/sync.yml",
+                "match": "gh pr merge", "reason": "bot merge of generated sites",
+                "decided": "2026-12-18"}]}
+
+``path`` is a glob, ``match`` (optional) a substring of the finding's line; ``reason`` and an
+ISO ``decided`` date are required. An allowed finding moves to ``allowed`` in the report.
 
 Exit 0: no findings. Exit 1: findings. Exit 2: the repository could not be audited.
 """
@@ -55,6 +70,8 @@ SEVERITY = {
     "tier-stale": "low",
     "agents-missing": "low",
     "human-todo-untracked": "low",
+    "allow-invalid": "medium",
+    "allow-unused": "low",
 }
 SEVERITY_ORDER = ("high", "medium", "low")
 MODEL_RULES = frozenset({"banned-model", "retired-model"})
@@ -135,6 +152,8 @@ HISTORY_SEGMENTS = frozenset(
         "decisions",
         "adr",
         "adrs",
+        "releases",
+        "incidents",
     }
 )
 HISTORY_NAMES = (
@@ -192,7 +211,7 @@ DOC_NAMES = frozenset({".cursorrules", ".windsurfrules", ".clinerules"})
 ISO_DATE = re.compile(r"\b20\d\d-[01]\d-[0-3]\d\b")
 # Prose that describes a ban, a retirement or a prohibition is the contract, not drift.
 NEGATION = re.compile(
-    r"\b(retired|retire|retiring|banned|ban|bans|superseded|supersedes|deprecated|never|formerly|no longer|"
+    r"\b(retired|retire|retiring|banned|ban|bans|deny|denied|denies|superseded|supersedes|deprecated|never|formerly|no longer|"
     r"replaced|replaces|instead of|rather than|other than|anything but|parked|refuses?|refused|forbids?|forbidden|prohibit\w*|disabled|"
     r"no|not|don't|dont|doesn't|do not|must not|cannot|was|were|legacy|historical|old|removed|stale)\b",
     re.IGNORECASE,
@@ -281,6 +300,28 @@ ESTATE_MERGE_GLOSS = re.compile(
     re.IGNORECASE,
 )
 
+# A doc section that records what was, or lists what is forbidden, is not an instruction to do it.
+RECORD_HEADING = re.compile(
+    r"^(#{1,6})\s+.*\b(?:change\s?log|history|release notes|what changed|retro\w*|post-?mortems?|"
+    r"incidents?|decision log|timeline|archive)\b",
+    re.IGNORECASE,
+)
+PROHIBITION_HEADING = re.compile(
+    r"^(#{1,6})\s+(?:never|do not|don't|must not|forbidden|prohibited|not allowed|avoid)\b",
+    re.IGNORECASE,
+)
+HEADING = re.compile(r"^(#{1,6})\s")
+ALLOW_FILE = ".agent-harness/conformance-allow.json"
+ALLOW_REQUIRED = ("rule", "path", "reason", "decided")
+# A route a product doc only describes is reported low; scripts and agent surfaces keep high.
+PRODUCT_DOC_LOW = frozenset({"merge-route"})
+# In code, wording never excuses these: `gh pr merge 42 || echo "not merged"` still merges.
+UNEXCUSED_IN_CODE = ("gh pr merge",)
+REVIEW_CONTEXT = re.compile(
+    r"(?<![\w/.-])merg(?:e|es|ed|ing)\b|\b(?:PRs?|pull requests?|heads?|review\w*)\b",
+    re.IGNORECASE,
+)
+
 # -- merge and review tables --------------------------------------------------------------------
 MERGE_ROUTES = (
     ("gh pr merge", re.compile(r"\bgh\s+pr\s+merge\b", re.IGNORECASE)),
@@ -309,7 +350,40 @@ MERGE_ROUTES = (
 )
 # Word forms a CLI option table or a product's prose also spells: read only in agent-surface docs.
 PROSE_ONLY_ROUTES = (MERGE_ROUTES[3][1], MERGE_ROUTES[4][1])
-MERGE_CONTEXT = re.compile(r"\bmerg\w*", re.IGNORECASE)
+# The verb, not a file name (gate-and-merge.md) or a property (mergeability).
+MERGE_CONTEXT = re.compile(
+    r"(?<![\w/.-])merg(?:e|es|ed|ing)\b(?![-./]\w)", re.IGNORECASE
+)
+# Data files hold strings, not instructions: a merge route there is an anchor or a label.
+DATA_SUFFIXES = (
+    ".json",
+    ".jsonc",
+    ".json5",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".xml",
+)
+# A permission rule names the command it allows or denies; it is not a merge route.
+PERMISSION_PATTERN = re.compile(
+    r"\b(?:Bash|Shell|PowerShell)\(\s*gh\s+pr\s+merge", re.IGNORECASE
+)
+# A guard on a merge ("before every `gh pr merge`, check the estop") or a deny list.
+PRECONDITION = re.compile(
+    r"\b(?:before|prior to|ahead of)\s+(?:(?:any|every|each|a|the|running)\s+)*(?:bare\s+)?"
+    r"(?:(?:`[^`]*`|[\w./-]+)\s*(?:,|\band\b|\bor\b)\s*)*`?$",
+    re.IGNORECASE,
+)
+GUARD_CONTEXT = re.compile(
+    r"(?:\b|_)(?:deny|denied|denies|block\w*|forbid\w*|disallow\w*|reject\w*|refus\w*|tripwire)(?:\b|_)",
+    re.IGNORECASE,
+)
+PROHIBITION = re.compile(
+    r"\b(?:never|must not|may not|do not|don't|cannot|forbid\w*|prohibit\w*)\b",
+    re.IGNORECASE,
+)
 # Law 2g's own no-review tier is lawful wording, not a contradiction.
 SIZE_TIER = re.compile(
     r"\b15\b|size tier|no-review tier|\b2g\b|proof route|oracle", re.IGNORECASE
@@ -342,10 +416,10 @@ REVIEW_RULES = (
         ),
     ),
     (
-        "aging floor other than three minutes (law 2f)",
+        "merge aging floor under three minutes (law 2f)",
         re.compile(
-            r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b.{0,30}\b(?!3\b)\d{1,3}[- ]?min(?:ute)?s?\b"
-            r"|\b(?!3\b)\d{1,3}[- ]?min(?:ute)?s?\b[- ]+(?:aging|age|soak)\b",
+            r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b.{0,30}\b[0-2][- ]?min(?:ute)?s?\b"
+            r"|\b[0-2][- ]?min(?:ute)?s?\b[- ]+(?:aging|age|soak)\b",
             re.IGNORECASE,
         ),
     ),
@@ -483,7 +557,7 @@ class Audit:
         self.stale_days = stale_days
         self.reviewed_since = reviewed_since
         self.findings: list[dict] = []
-        self.suppressed = {"dated": 0, "negated": 0}
+        self.suppressed = {"dated": 0, "negated": 0, "section": 0}
         self.human_todo_path = "HUMAN_TODO.md"
         self.context = ""
         self.scanned = 0
@@ -497,6 +571,12 @@ class Audit:
                 "low",
                 detail
                 + " (outside agent surfaces: confirm it is an agent pin, not a product setting)",
+            )
+        elif rule in PRODUCT_DOC_LOW and surface == "product" and kind_of(rel) == "doc":
+            severity, detail = (
+                "low",
+                detail
+                + " (a product doc: confirm it instructs an agent, not describes a route)",
             )
         self.findings.append(
             {
@@ -517,10 +597,29 @@ class Audit:
         name = _parts(rel)[-1]
         if name in LOG_NAMES or name == _parts(self.human_todo_path)[-1]:
             return
-        owns_route = name in ROUTE_OWNERS
+        owns_route = (
+            name in ROUTE_OWNERS
+            or name.endswith(DATA_SUFFIXES)
+            and (surface_of(rel) == "product")
+        )
         previous = ""
+        section_level = 0  # inside a record or prohibition section opened at this level
         for number, line in enumerate(text.splitlines(), 1):
             structured = number <= frontmatter_end or kind in ("config", "script")
+            if kind == "doc":
+                heading = HEADING.match(line)
+                if heading:
+                    level = len(heading.group(1))
+                    if section_level and level <= section_level:
+                        section_level = 0
+                    if not section_level and (
+                        RECORD_HEADING.match(line) or PROHIBITION_HEADING.match(line)
+                    ):
+                        section_level = level
+                elif section_level and line.strip():
+                    self.suppressed["section"] += 1
+                    previous = line
+                    continue
             # A wrapped sentence carries its date or its "never" on the line before.
             self.context = (
                 previous if previous.strip() and not NEW_BLOCK.match(line) else ""
@@ -617,11 +716,31 @@ class Audit:
                         self.add(rule, rel, number, line, f"{label}: {found.group(0)}")
                         return
 
+    def _guarded(self, line: str, start: int, kind: str) -> bool:
+        """A guard on a merge, a deny list or a permission rule names a route without taking it."""
+        sentence_begin = 0
+        for found in CLAUSE_END.finditer(line):
+            if found.end() > start:
+                break
+            sentence_begin = found.end()
+        if PRECONDITION.search(line[sentence_begin:start]):
+            return True
+        if PERMISSION_PATTERN.search(line):
+            return True
+        # In code a deny list or a prohibition names the route before it: MERGE_DENY = [...],
+        # "never run `gh pr merge`". Text after the hit (|| echo "not merged") excuses nothing.
+        return kind != "doc" and bool(
+            GUARD_CONTEXT.search(line[:start])
+            or PROHIBITION.search(line[sentence_begin:start])
+        )
+
     def _merge_routes(self, rel, number, original, kind):
         line = ESTATE_MERGE_GLOSS.sub("estate_merge", original)
         for label, pattern in MERGE_ROUTES:
             found = pattern.search(line)
             if not found:
+                continue
+            if self._guarded(line, found.start(), kind):
                 continue
             if pattern in PROSE_ONLY_ROUTES and (
                 kind != "doc" or surface_of(rel) != "agent"
@@ -636,7 +755,7 @@ class Audit:
                     line, *found.span(), kind, dated=False, ends=INSTRUCTION_END
                 ):
                     continue  # a dated instruction still binds
-            elif label != "gh pr merge" and self._suppressed(
+            elif label not in UNEXCUSED_IN_CODE and self._suppressed(
                 line,
                 *found.span(),
                 kind,
@@ -657,6 +776,12 @@ class Audit:
     def _review_rules(self, rel, number, line):
         for label, pattern in REVIEW_RULES:
             found = pattern.search(line)
+            if (
+                found
+                and label.startswith("merge aging")
+                and not REVIEW_CONTEXT.search(line)
+            ):
+                continue  # a scheduler's queue aging, not a merge floor
             if found and not self._suppressed(
                 line, *found.span(), "doc", dated=False, ends=INSTRUCTION_END
             ):
@@ -829,6 +954,101 @@ class Audit:
         self.human_todo()
 
 
+def _iso_date(value) -> bool:
+    try:
+        date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _allow_entries(run: "Audit") -> list[tuple[int, dict]]:
+    """The reviewed exceptions, each needing a rule, a path glob, a reason and a decision date."""
+    path = run.root / ALLOW_FILE
+    if not path.exists():
+        return []
+    text = read_text(path)
+    try:
+        data = json.loads(text) if text is not None else None
+    except ValueError:
+        data = None
+    entries = data.get("allow") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        run.add(
+            "allow-invalid", ALLOW_FILE, 0, "", 'unreadable: expected {"allow": [...]}'
+        )
+        return []
+    valid = []
+    for index, entry in enumerate(entries):
+        fields_ok = isinstance(entry, dict) and all(
+            isinstance(entry.get(key), str) and entry[key].strip()
+            for key in ALLOW_REQUIRED
+        )
+        match = entry.get("match") if isinstance(entry, dict) else None
+        if not (
+            fields_ok
+            and _iso_date(entry.get("decided"))
+            and (match is None or isinstance(match, str))
+        ):
+            run.add(
+                "allow-invalid",
+                ALLOW_FILE,
+                0,
+                json.dumps(entry)[:200],
+                f"entry {index}: needs rule, path, reason and an ISO decided date",
+            )
+            continue
+        valid.append((index, entry))
+    return valid
+
+
+def _allow_matches(entry: dict, finding: dict) -> bool:
+    return (
+        entry["rule"] == finding["rule"]
+        and fnmatch.fnmatchcase(finding["path"], entry["path"])
+        and (entry.get("match") is None or entry["match"] in finding["excerpt"])
+    )
+
+
+def _report_unused(run: "Audit", entries, used) -> None:
+    for index, entry in entries:
+        if index not in used:
+            run.add(
+                "allow-unused",
+                ALLOW_FILE,
+                0,
+                json.dumps(entry)[:200],
+                f"entry {index} matched no finding: remove it",
+            )
+
+
+def _apply_allow(run: "Audit") -> list[dict]:
+    """Move findings a reviewed exception covers into ``allowed``, with its reason and date."""
+    entries = _allow_entries(run)
+    used: set[int] = set()
+    kept, allowed = [], []
+    for finding in run.findings:
+        hit = None
+        if not finding["rule"].startswith("allow-"):
+            hit = next((e for e in entries if _allow_matches(e[1], finding)), None)
+        if hit is None:
+            kept.append(finding)
+            continue
+        used.add(hit[0])
+        allowed.append(
+            {
+                **finding,
+                "allowed_by": {
+                    "reason": hit[1].get("reason"),
+                    "decided": hit[1].get("decided"),
+                },
+            }
+        )
+    run.findings = kept
+    _report_unused(run, entries, used)
+    return allowed
+
+
 def audit(
     root,
     as_of: date | None = None,
@@ -841,6 +1061,7 @@ def audit(
         raise AuditError(f"{root} is not a directory")
     run = Audit(root.resolve(), as_of or date.today(), stale_days, reviewed_since)
     run.run(list_files(run.root, use_git))
+    allowed = _apply_allow(run)
     findings = sorted(
         run.findings,
         key=lambda f: (
@@ -865,6 +1086,7 @@ def audit(
         "counts": dict(sorted(counts.items())),
         "suppressed_prose_hits": run.suppressed,
         "findings": findings,
+        "allowed": allowed,
     }
 
 
@@ -880,7 +1102,9 @@ def summary(report: dict, limit: int = 25) -> str:
         head,
         f"  scanned {report['files_scanned']} file(s); prose hits suppressed as dated "
         f"{report['suppressed_prose_hits']['dated']}, as describing a ban "
-        f"{report['suppressed_prose_hits']['negated']}",
+        f"{report['suppressed_prose_hits']['negated']}, in record or prohibition sections "
+        f"{report['suppressed_prose_hits']['section']}; reviewed exceptions allowed "
+        f"{len(report['allowed'])}",
     ]
     if report["files_skipped_large"]:
         lines.append(
