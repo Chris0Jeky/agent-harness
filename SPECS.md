@@ -863,26 +863,31 @@ Template layout: `templates/tier1..tier4/` overlays + `templates/hooks/` + `temp
 
 ### §9.1 Declaring a runtime or provider
 
-A new agent runtime (a CLI that runs a model on our repositories) or a new provider behind an
-existing runtime touches this repository only where a runtime is a machine-read value. Model
-names, routing, bans, ceilings and wrappers are not here: they live in claude-config (the laws'
-routing table, the `model-effort-routing` skill, `tools/delegation_policy.py`, the `*_safe.sh`
-wrappers) and this repository never restates them (BLUEPRINT §5, P2).
+A new agent runtime (its own CLI and launch wrapper) or a new provider pool behind an existing
+runtime touches this repository only where a runtime is a machine-read value. Model names,
+routing, bans, data rules, wrappers, delegation ceilings and merge authority are not here: they
+live in claude-config (the laws' routing table, the `model-effort-routing` skill,
+`tools/delegation_policy.py`, `tools/agent_router.py`, the `*_safe.sh` wrappers), and this
+repository never restates them (BLUEPRINT §5, P2).
 
 | Place | Change | When |
 |---|---|---|
-| `schemas/learning/common.schema.json` `$defs.runtime` | add the runtime id; a provider behind an existing runtime adds nothing (it rides in `producer.model`, e.g. `commandcode/<vendor>/<model>` under `opencode`) | new runtime |
-| `schemas/learning/BUNDLE.json`, `compat/FIXTURES.json` | `learning_bundle.py build --bump`, then announce on the learning-plane bus; claude-config `schemas/learning` and estate-hub `hub/contracts` re-vendor | with the enum |
+| `schemas/learning/common.schema.json` `$defs.runtime` | add the runtime id | new runtime only; a provider pool behind an existing runtime adds nothing (it rides in `producer.model`) |
+| `schemas/learning/BUNDLE.json`, `compat/FIXTURES.json` | `learning_bundle.py build --bump`, announce on the learning-plane bus; claude-config `schemas/learning` and estate-hub `hub/contracts` re-vendor | with the enum |
 | `tests/test_learning_contracts.py` | a record produced by the new runtime validates | with the enum |
-| `schemas/learning/promotion-classes.json` `protected_segments` | add the instruction file the runtime auto-loads, so a learning write to it stays P8 | runtime reads its own instruction file |
+| `schemas/learning/promotion-classes.json` `protected_segments` | add the instruction file the runtime auto-loads, so a learning write to it stays P8 | the runtime auto-loads an instruction file not already listed |
 | `harness.py` `budget_issues` / `SCAN_PATHS` | the same instruction file gets a line cap and the stale-path scan (#596) | same |
-| `harness.py` `sync-global` (`SYNC_GLOBAL_MUSE_BUNDLE` is the only bundle today) | a named `bundle:<runtime>-runtime` selector over claude-config's `.agent-harness/sync-global.json` | the runtime needs deployed files outside the `~/.claude` checkout |
-| `.agent-harness/delegation.json` (this repository's ceilings) | a key for the runtime | only after claude-config's ceiling schema gains one (`TOP_LEVEL_KEYS` is `muse, grok, local`) |
-| `templates/hooks/dispatch.py` `--runtime` | nothing: the floor is feature-frozen and runtime-specific to Claude and Codex; a runtime without hooks is uncovered, as OpenCode and Muse are | — |
-| BLUEPRINT §5/§7, SPECS §8 | nothing: tiers are unnamed by design | — |
+| `harness.py` `sync-global` (`SYNC_GLOBAL_MUSE_BUNDLE` is the only bundle) | a named `bundle:<runtime>-runtime` selector over claude-config's `.agent-harness/sync-global.json` | the runtime needs deployed files outside the `~/.claude` checkout |
+| `.agent-harness/delegation.json` (this repository's own ceilings) | a key for the runtime | only after claude-config's ceiling schema has one; this repository has no copy of that schema or of the router's publication rules |
+| `templates/hooks/dispatch.py` `--runtime` | nothing: the floor is feature-frozen and specific to Claude and Codex; a runtime without hooks is uncovered, as OpenCode and Muse are | — |
+| BLUEPRINT §5/§7, SPECS §8 | nothing: routing tiers are unnamed by design | — |
 
-OpenCode (GLM, DeepSeek) shipped with no change here; Muse added the runtime enum value and the
-`bundle:muse-runtime` selector. That is the pattern.
+Precedents. OpenCode's DeepSeek and GLM pools changed nothing here. Command Code, a second
+prepaid pool reached through the OpenCode wrapper, adds nothing either: its records carry runtime
+`opencode` and a `commandcode/<vendor>/<model>` model id. Muse added its runtime id and the
+`bundle:muse-runtime` selector. Mistral Vibe, a separate CLI started through its own wrapper, adds
+the runtime id `vibe`; whether it auto-loads an instruction file of its own, and whether it needs
+deployed files outside the `~/.claude` checkout, is not yet measured.
 
 ## §10 Gardener spec
 

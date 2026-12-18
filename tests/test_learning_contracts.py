@@ -184,15 +184,16 @@ class ContractDataTests(unittest.TestCase):
 
     def test_each_estate_runtime_can_produce_a_record(self):
         # Gemini (Antigravity) and OpenCode are routed runtimes in the global
-        # laws; Command Code runs through OpenCode, so its provider rides in
-        # `model`, never in `runtime`. Mistral Vibe is its own CLI runtime.
+        # laws, and Mistral Vibe is its own CLI runtime. Command Code is a
+        # provider pool behind OpenCode, so it rides in `model`, never in
+        # `runtime`.
         record = move(1, None, "candidate", "evaluating")
-        for runtime in ("gemini", "opencode", "vibe"):
-            producer = dict(
-                record["producer"],
-                runtime=runtime,
-                model="commandcode/deepseek/deepseek-v4.1-flash",
-            )
+        for runtime, model in (
+            ("gemini", "example-model"),
+            ("opencode", "commandcode/deepseek/deepseek-v4.1-flash"),
+            ("vibe", "mistral-5-0-flash"),
+        ):
+            producer = dict(record["producer"], runtime=runtime, model=model)
             errors = lc.schema_errors(
                 dict(record, producer=producer), "promotion-record.schema.json"
             )
