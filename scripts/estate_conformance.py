@@ -1,0 +1,874 @@
+#!/usr/bin/env python3
+"""Offline governance conformance audit for one repository checkout.
+
+Reports where a repository's committed governance has drifted from the estate contract
+(global laws 2, 5 and 10, the model roster and the merge tool). It reads files only: no
+network, no GitHub, no process except an optional ``git ls-files`` to list what is tracked.
+
+Rules (ids are stable; the JSON names them):
+
+- ``banned-model``: a banned model id (superseded Codex Sol/Astra ids, Haiku 4.x, any Fable
+  but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
+- ``retired-model``: a retired model (Sonnet, Opus before 5.5, Luna, the Spark contributor).
+- ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
+  (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review).
+- ``review-rule``: a review rule that contradicts law 2g/2f (a per-push ``@codex review``,
+  waiting on Codex as a gate, more than two review rounds, an aging floor other than 3 min).
+- ``bypass-permissions``: committed Claude settings that select ``bypassPermissions``.
+- ``tier-missing`` / ``tier-invalid`` / ``tier-stale``: no tier declaration, an unreadable or
+  out-of-schema one, or a ``last_reviewed`` older than the window.
+- ``agents-missing``: no root ``AGENTS.md``.
+- ``human-todo-untracked``: an open HUMAN_TODO item with no inbox reference and no expiry.
+
+``merge: free`` is the estate default and never a finding; only ``gated``/``human-only``
+tighten it. Dated history is excluded: archive, legacy, changelog, ledger and dated paths,
+tests and fixtures, and in prose any line carrying an ISO date or describing the ban itself
+(retired, banned, never ...). Structured pins (frontmatter ``model:``, a config ``model`` key)
+are never excluded by wording. Suppressed prose hits are counted, not hidden.
+
+Exit 0: no findings. Exit 1: findings. Exit 2: the repository could not be audited.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date, timedelta
+import fnmatch
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+SCHEMA = "estate-conformance/1"
+MAX_BYTES = 1024 * 1024
+DEFAULT_STALE_DAYS = 90
+SEVERITY = {
+    "banned-model": "high",
+    "merge-route": "high",
+    "bypass-permissions": "high",
+    "retired-model": "medium",
+    "review-rule": "medium",
+    "tier-missing": "medium",
+    "tier-invalid": "medium",
+    "tier-stale": "low",
+    "agents-missing": "low",
+    "human-todo-untracked": "low",
+}
+SEVERITY_ORDER = ("high", "medium", "low")
+MODEL_RULES = frozenset({"banned-model", "retired-model"})
+AUTHORITY_VALUES = frozenset({"free", "gated", "human-only"})
+TIER_FILES = (".agent-harness/tier.json", ".claude/tier.json")
+
+DOC_SUFFIXES = (".md", ".mdc", ".markdown", ".txt", ".rst", ".adoc")
+CONFIG_SUFFIXES = (
+    ".json",
+    ".jsonc",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".ini",
+    ".cfg",
+    ".env.example",
+)
+SCRIPT_SUFFIXES = (
+    ".py",
+    ".sh",
+    ".bash",
+    ".ps1",
+    ".psm1",
+    ".cmd",
+    ".bat",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".ts",
+)
+SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "env",
+        "__pycache__",
+        "dist",
+        "build",
+        "target",
+        "vendor",
+        "third_party",
+        "site-packages",
+        ".tox",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".next",
+        "out",
+    }
+)
+# Dated history: a record of what was, not an instruction for what is.
+HISTORY_SEGMENTS = frozenset(
+    {
+        "archive",
+        "archives",
+        "archived",
+        "legacy",
+        "history",
+        "historical",
+        "changelog",
+        "changelogs",
+        "journal",
+        "journals",
+        "ledger",
+        "ledgers",
+        "retro",
+        "retros",
+        "retrospectives",
+        "postmortem",
+        "postmortems",
+        "transcripts",
+        "attic",
+        "graveyard",
+        "superseded",
+        "deprecated",
+        "decisions",
+        "adr",
+        "adrs",
+    }
+)
+HISTORY_NAMES = (
+    "*changelog*",
+    "*history*",
+    "*ledger*",
+    "*.jsonl",
+    "release-notes*",
+    "release_notes*",
+)
+# A human-action file is a dated log of items; its own rule (human-todo-untracked) reads it.
+LOG_NAMES = frozenset({"human_todo.md"})
+TEST_SEGMENTS = frozenset(
+    {"tests", "test", "__tests__", "spec", "specs", "fixtures", "fixture", "testdata"}
+)
+TEST_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "conftest.py")
+# Files that implement the merge route itself, or this audit's own pattern tables.
+ROUTE_OWNERS = ("estate_merge.py", "estate_gate.py")
+SELF_NAME = "estate_conformance.py"  # its own pattern tables spell every id it hunts
+# Where agents read their instructions. A model id elsewhere may be a product's own runtime setting (an
+# app's LLM provider), so it is reported at low severity for a human to classify, never as agent drift.
+AGENT_SURFACE_NAMES = frozenset(
+    {
+        "agents.md",
+        "claude.md",
+        "gemini.md",
+        "contributing.md",
+        "human_todo.md",
+        "copilot-instructions.md",
+        ".cursorrules",
+        "codex.md",
+        "muse.md",
+    }
+)
+AGENT_SURFACE_DIRS = frozenset(
+    {
+        ".claude",
+        ".codex",
+        ".agents",
+        ".agent-harness",
+        ".gemini",
+        ".github",
+        ".muse",
+        ".opencode",
+        ".cursor",
+        ".vibe",
+        "agents",
+        "skills",
+        "prompts",
+        "agentic",
+    }
+)
+ISO_DATE = re.compile(r"\b20\d\d-[01]\d-[0-3]\d\b")
+# Prose that describes a ban, a retirement or a prohibition is the contract, not drift.
+NEGATION = re.compile(
+    r"\b(retired|retire|retiring|banned|ban|bans|superseded|supersedes|deprecated|never|formerly|no longer|"
+    r"replaced|replaces|instead of|parked|refuses?|refused|forbids?|forbidden|prohibit\w*|disabled|"
+    r"no|not|don't|dont|doesn't|do not|must not|cannot|was|were|legacy|historical|old|removed|stale)\b",
+    re.IGNORECASE,
+)
+
+# -- model tables -------------------------------------------------------------------------------
+# Kept in step with claude-config tests/check-agent-models.ps1 and the roster in rules/laws.md.
+SUPERSEDED_CODEX = re.compile(
+    r"(?<![\w.])gpt-(?:(?:[1-5](?:\.\d+)*|6(?:\.[0-2](?:\.\d+)*)?)-astra|6(?:\.[01](?:\.\d+)*)?-sol)(?![\w.])",
+    re.IGNORECASE,
+)
+BANNED_MODELS = (
+    ("superseded Codex id", SUPERSEDED_CODEX),
+    (
+        "Haiku 4.x or older",
+        re.compile(
+            r"(?<![\w.])(?:claude-haiku-[0-4](?:[-.]\w+)*|claude-3(?:[-.]\d+)?-haiku[\w.-]*)|\bHaiku\s+[0-4](?:\.\w+)?\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Fable other than 5.2",
+        re.compile(
+            r"(?<![\w.])claude-fable-(?!5-2(?![\w.\[-]))\d[\w.\[\]-]*|\bFable\s+(?:[0-4](?:\.\d+)?|5\.[013-9])\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+RETIRED_MODELS = (
+    (
+        "Sonnet (retired 2026-12-06)",
+        re.compile(
+            r"(?<![\w.])claude-sonnet-\d[\w.-]*|\bSonnet\s+[3-5](?:\.\d+)?\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Opus before 5.5",
+        re.compile(
+            r"(?<![\w.])claude-opus-(?:[0-4](?:[-.]\w+)*|5(?:-[0-4])?(?![\w.-]))|\bOpus\s+(?:[0-4](?:\.\d+)?|5(?:\.[0-4])?)\b(?!\.\d)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Luna",
+        re.compile(
+            r"(?<![\w.])gpt-[\d.]+-luna\b|\bLuna\s+(?:low|medium|high|xhigh|max)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Spark contributor",
+        re.compile(
+            r"(?<![\w.])muse-spark-[\d.]+-contributor\b|\bSpark[- ]contributor\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+# A bare alias as a structured pin can resolve to a banned or retired version.
+ALIAS_PINS = {
+    "fable": "banned-model",
+    "haiku": "banned-model",
+    "sonnet": "retired-model",
+    "luna": "retired-model",
+}
+STRUCTURED_PIN = re.compile(
+    r"""^\s*(?:["']?(?:model|default_model|defaultModel|review_model|reviewer_model|worker_model)["']?)\s*[:=]\s*"""
+    r"""["']?([^"'\s,#}]+)""",
+    re.IGNORECASE,
+)
+FLAG_PIN = re.compile(
+    r"""(?<![\w-])(?:--model|-m)["']?(?:\s*,\s*|\s+|=)["']?([\w.\[\]:/-]+)"""
+)
+
+# -- merge and review tables --------------------------------------------------------------------
+MERGE_ROUTES = (
+    ("gh pr merge", re.compile(r"\bgh\s+pr\s+merge\b", re.IGNORECASE)),
+    (
+        "REST merge endpoint",
+        re.compile(r"\bpulls/(?:\{?\w+\}?|\$\w+|\d+)/merge\b", re.IGNORECASE),
+    ),
+    (
+        "squash merge",
+        re.compile(r"(?<![\w-])--squash\b|merge_method\W+squash", re.IGNORECASE),
+    ),
+    (
+        "squash merge",
+        re.compile(r"\bsquash[- ]?merg\w*|\bsquash and merge\b", re.IGNORECASE),
+    ),  # prose only
+    (
+        "merge with no review",
+        re.compile(
+            r"\b(?:no review(?: rounds?)?|without (?:a |any )?review|skip(?:ping)? (?:the )?review|self[- ]merg\w*)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+# Word forms a CLI option table or a product's prose also spells: read only in agent-surface docs.
+PROSE_ONLY_ROUTES = (MERGE_ROUTES[3][1], MERGE_ROUTES[4][1])
+MERGE_CONTEXT = re.compile(r"\bmerg\w*", re.IGNORECASE)
+# Law 2g's own no-review tier is lawful wording, not a contradiction.
+SIZE_TIER = re.compile(
+    r"\b15\b|size tier|no-review tier|\b2g\b|proof route|oracle", re.IGNORECASE
+)
+REVIEW_RULES = (
+    (
+        "per-push Codex review (law 2f)",
+        re.compile(
+            r"@codex review\b.{0,60}\b(?:every|each|per)\s+(?:push|head|commit|update)"
+            r"|\b(?:every|each|per)\s+(?:push|head|commit)\b.{0,60}@codex review",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "waits on Codex as a gate (law 2g)",
+        re.compile(
+            r"\bwait\w*\s+(?:on|for)\s+(?:the\s+)?(?:automatic\s+)?codex\b"
+            r"|\bcodex\s+(?:review\s+)?(?:is\s+)?(?:required|mandatory|must pass)\b"
+            r"|\brequires?\s+(?:a\s+)?codex\s+(?:review|approval|thumbs)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "more than two review rounds (law 2d)",
+        re.compile(
+            r"\b(?:up to|at most|allows?|allowed|max(?:imum)?(?: of)?|capped at|cap of)\s+(?:three|four|five|3|4|5)\s+"
+            r"review\s+rounds?\b|\b(?:unlimited|unbounded)\s+review\s+rounds?\b"
+            r"|\breview\w*\s+until\s+(?:clean|zero|no\s+(?:findings|comments|issues))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "aging floor other than three minutes (law 2f)",
+        re.compile(
+            r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b.{0,30}\b(?!3\b)\d{1,3}[- ]?min(?:ute)?s?\b"
+            r"|\b(?!3\b)\d{1,3}[- ]?min(?:ute)?s?\b[- ]+(?:aging|age|soak)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+# -- HUMAN_TODO tables --------------------------------------------------------------------------
+OPEN_ITEM = re.compile(r"^[-*] \[ \]")
+ANY_ITEM = re.compile(r"^[-*] \[[ xX]\]|^#{1,6}\s")
+INBOX_REF = re.compile(
+    r"decisions/[\w.-]+\.json|\bdecision:[\w.-]+|\b(?:owner )?inbox (?:as|id|item)\b|default_on_expiry",
+    re.IGNORECASE,
+)
+EXPIRY = re.compile(
+    r"\b(?:expires?|expired|expiry|due|deadline)\b[^\n]{0,40}?\b20\d\d-[01]\d-[0-3]\d\b",
+    re.IGNORECASE,
+)
+NEW_BLOCK = re.compile(r"^\s*(?:[-*+] |\d+[.)] |#|\||```|~~~)")
+INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
+
+
+class AuditError(Exception):
+    """The repository cannot be audited at all."""
+
+
+def _posix(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def _parts(rel: str) -> list[str]:
+    return [part.lower() for part in _posix(rel).split("/") if part]
+
+
+def is_history(rel: str) -> bool:
+    parts = _parts(rel)
+    name = parts[-1] if parts else ""
+    if any(part in HISTORY_SEGMENTS for part in parts[:-1]):
+        return True
+    if any(ISO_DATE.search(part) for part in parts):
+        return True
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in HISTORY_NAMES)
+
+
+def is_test(rel: str) -> bool:
+    parts = _parts(rel)
+    name = parts[-1] if parts else ""
+    return any(part in TEST_SEGMENTS for part in parts[:-1]) or any(
+        fnmatch.fnmatchcase(name, pattern) for pattern in TEST_NAMES
+    )
+
+
+def surface_of(rel: str) -> str:
+    parts = _parts(rel)
+    if parts and (
+        parts[-1] in AGENT_SURFACE_NAMES or set(parts[:-1]) & AGENT_SURFACE_DIRS
+    ):
+        return "agent"
+    return "product"
+
+
+def kind_of(rel: str) -> str | None:
+    name = _parts(rel)[-1] if _parts(rel) else ""
+    if name.endswith(DOC_SUFFIXES):
+        return "doc"
+    if name.endswith(CONFIG_SUFFIXES) or name in ("dockerfile", "makefile"):
+        return "config"
+    if name.endswith(SCRIPT_SUFFIXES):
+        return "script"
+    return None
+
+
+def list_files(root: Path, use_git: bool = True) -> list[str]:
+    """Repository-relative POSIX paths of what is (or would be) committed."""
+    if use_git and (root / ".git").exists():
+        try:
+            out = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                ],
+                capture_output=True,
+                timeout=60,
+                check=True,
+            ).stdout
+            names = sorted(
+                {
+                    _posix(name)
+                    for name in out.decode("utf-8", "surrogateescape").split("\0")
+                    if name
+                }
+            )
+            return [name for name in names if not (set(_parts(name)[:-1]) & SKIP_DIRS)]
+        except (OSError, subprocess.SubprocessError):
+            pass  # fall back to walking the tree
+    found = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d.lower() not in SKIP_DIRS)
+        for name in files:
+            found.append(_posix(os.path.relpath(os.path.join(current, name), root)))
+    return sorted(found)
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in raw[:8192]:
+        return None
+    return raw.decode("utf-8", "replace")
+
+
+class Audit:
+    def __init__(
+        self, root: Path, as_of: date, stale_days: int, reviewed_since: date | None
+    ):
+        self.root = root
+        self.as_of = as_of
+        self.stale_days = stale_days
+        self.reviewed_since = reviewed_since
+        self.findings: list[dict] = []
+        self.suppressed = {"dated": 0, "negated": 0}
+        self.human_todo_path = "HUMAN_TODO.md"
+        self.context = ""
+        self.scanned = 0
+
+    def add(self, rule, rel, line, excerpt, detail):
+        surface = surface_of(rel)
+        severity = SEVERITY[rule]
+        if rule in MODEL_RULES and surface == "product":
+            severity, detail = (
+                "low",
+                detail
+                + " (outside agent surfaces: confirm it is an agent pin, not a product setting)",
+            )
+        self.findings.append(
+            {
+                "rule": rule,
+                "severity": severity,
+                "surface": surface,
+                "path": rel,
+                "line": line,
+                "excerpt": excerpt.strip()[:200],
+                "detail": detail,
+            }
+        )
+
+    # -- files ------------------------------------------------------------------------------
+    def scan_file(self, rel: str, text: str) -> None:
+        kind = kind_of(rel)
+        frontmatter_end = self._frontmatter_end(text) if kind == "doc" else 0
+        name = _parts(rel)[-1]
+        if name in LOG_NAMES or name == _parts(self.human_todo_path)[-1]:
+            return
+        owns_route = name in ROUTE_OWNERS
+        previous = ""
+        for number, line in enumerate(text.splitlines(), 1):
+            structured = number <= frontmatter_end or kind == "config"
+            # A wrapped sentence carries its date or its "never" on the line before.
+            self.context = (
+                previous if previous.strip() and not NEW_BLOCK.match(line) else ""
+            )
+            self._models(rel, number, line, kind, structured)
+            if not owns_route:
+                self._merge_routes(rel, number, line, kind)
+            if kind == "doc":
+                self._review_rules(rel, number, line)
+            previous = line
+
+    @staticmethod
+    def _frontmatter_end(text: str) -> int:
+        lines = text.splitlines()
+        if not lines or lines[0].strip() != "---":
+            return 0
+        for number, line in enumerate(lines[1:], 2):
+            if line.strip() == "---":
+                return number
+        return 0
+
+    def _prose_suppressed(
+        self, line: str, count: bool = True, dated: bool = True
+    ) -> bool:
+        """Prose that records history (a dated line: model ids only) or describes the rule itself."""
+        line = f"{self.context} {line}"  # with the wrapped sentence's previous line, if any
+        reason = (
+            "dated"
+            if dated and ISO_DATE.search(line)
+            else "negated" if NEGATION.search(line) else None
+        )
+        if reason and count:
+            self.suppressed[reason] += 1
+        return reason is not None
+
+    def _models(self, rel, number, line, kind, structured):
+        pins = []
+        match = STRUCTURED_PIN.match(line) if structured else None
+        if match:
+            pins.append(match.group(1))
+        if kind != "doc" or not self._prose_suppressed(line, count=False):
+            pins.extend(
+                FLAG_PIN.findall(line)
+            )  # a flag in prose that records a removal is history
+        for value in pins:  # a structured pin is never excused by wording
+            alias = ALIAS_PINS.get(value.strip().lower())
+            if alias:
+                self.add(alias, rel, number, line, f"bare '{value}' alias pinned")
+                return
+            for rule, table in (
+                ("banned-model", BANNED_MODELS),
+                ("retired-model", RETIRED_MODELS),
+            ):
+                for label, pattern in table:
+                    if pattern.search(value):
+                        self.add(rule, rel, number, line, f"{label} pinned: {value}")
+                        return
+        hits = [
+            (rule, label, found.group(0))
+            for rule, table in (
+                ("banned-model", BANNED_MODELS),
+                ("retired-model", RETIRED_MODELS),
+            )
+            for label, pattern in table
+            for found in [pattern.search(line)]
+            if found
+        ]
+        if not hits:
+            return
+        if self._prose_suppressed(
+            line
+        ):  # a structured pin returned above; this is prose
+            return
+        rule, label, text = hits[0]
+        self.add(rule, rel, number, line, f"{label}: {text}")
+
+    def _merge_routes(self, rel, number, line, kind):
+        if "estate_merge" in line:
+            return
+        for label, pattern in MERGE_ROUTES:
+            if not pattern.search(line):
+                continue
+            if pattern in PROSE_ONLY_ROUTES and (
+                kind != "doc" or surface_of(rel) != "agent"
+            ):
+                continue  # "squash merge" in a product's own prose is about git, not this repo's merges
+            if label == "merge with no review" and (
+                not MERGE_CONTEXT.search(line) or SIZE_TIER.search(line)
+            ):
+                continue
+            rest = pattern.sub(
+                " ", line
+            )  # "no review" must not excuse itself as a negation
+            if kind == "doc" and self._prose_suppressed(
+                rest, dated=False
+            ):  # a dated instruction still binds
+                return
+            if kind != "doc" and NEGATION.search(rest) and label != "gh pr merge":
+                return
+            self.add(
+                "merge-route", rel, number, line, f"{label} instead of estate_merge.py"
+            )
+            return
+
+    def _review_rules(self, rel, number, line):
+        for label, pattern in REVIEW_RULES:
+            if pattern.search(line):
+                if self._prose_suppressed(line, dated=False):
+                    return
+                self.add("review-rule", rel, number, line, label)
+                return
+
+    # -- declarations ----------------------------------------------------------------------
+    def tier(self) -> dict | None:
+        present = [rel for rel in TIER_FILES if (self.root / rel).is_file()]
+        if not present:
+            self.add(
+                "tier-missing",
+                ".agent-harness/tier.json",
+                0,
+                "",
+                "no tier declaration (.agent-harness/tier.json or legacy .claude/tier.json)",
+            )
+            return None
+        first = None
+        for rel in present:
+            text = read_text(self.root / rel)
+            try:
+                data = json.loads(text) if text is not None else None
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                self.add("tier-invalid", rel, 0, "", "not a readable JSON object")
+                continue
+            first = first or data
+            self._tier_fields(rel, data)
+        return first
+
+    def _tier_fields(self, rel: str, data: dict) -> None:
+        tier = data.get("tier")
+        if type(tier) is not int or not 0 <= tier <= 4:
+            self.add("tier-invalid", rel, 0, "", f"tier {tier!r} is not an integer 0-4")
+        authority = data.get("authority")
+        if authority is not None:
+            if not isinstance(authority, dict):
+                self.add("tier-invalid", rel, 0, "", "authority is not an object")
+            else:
+                for key in ("push", "merge"):
+                    value = authority.get(key)
+                    # `free` is the estate default; only gated/human-only tighten it. Never drift.
+                    if value is not None and value not in AUTHORITY_VALUES:
+                        self.add(
+                            "tier-invalid",
+                            rel,
+                            0,
+                            "",
+                            f"authority.{key} {value!r} is not free|gated|human-only",
+                        )
+        reviewed = data.get("last_reviewed")
+        try:
+            when = date.fromisoformat(reviewed) if isinstance(reviewed, str) else None
+        except ValueError:
+            when = None
+        if when is None:
+            self.add(
+                "tier-stale",
+                rel,
+                0,
+                "",
+                f"last_reviewed {reviewed!r} is missing or not a date",
+            )
+            return
+        if self.as_of - when > timedelta(days=self.stale_days):
+            self.add(
+                "tier-stale",
+                rel,
+                0,
+                "",
+                f"last_reviewed {reviewed} is over {self.stale_days} days old",
+            )
+        elif self.reviewed_since and when < self.reviewed_since:
+            self.add(
+                "tier-stale",
+                rel,
+                0,
+                "",
+                f"last_reviewed {reviewed} predates {self.reviewed_since}",
+            )
+
+    def agents(self) -> None:
+        if not (self.root / "AGENTS.md").is_file():
+            self.add("agents-missing", "AGENTS.md", 0, "", "no root AGENTS.md")
+
+    def human_todo(self) -> None:
+        rel = self.human_todo_path
+        text = read_text(self.root / rel)
+        if text is None:
+            return
+        lines = text.splitlines()
+        in_inbox = False
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            if line.startswith("#"):
+                in_inbox = bool(INBOX_HEADING.match(line))
+            if not OPEN_ITEM.match(line):
+                index += 1
+                continue
+            end = index + 1
+            while end < len(lines) and not ANY_ITEM.match(lines[end]):
+                end += 1
+            block = "\n".join(lines[index:end])
+            if (
+                not in_inbox
+                and not INBOX_REF.search(block)
+                and not EXPIRY.search(block)
+            ):
+                self.add(
+                    "human-todo-untracked",
+                    rel,
+                    index + 1,
+                    line,
+                    "open item names no inbox reference and no expiry",
+                )
+            index = end
+
+    def bypass(self, files: list[str]) -> None:
+        for rel in files:
+            parts = _parts(rel)
+            if (
+                len(parts) < 2
+                or parts[-2] != ".claude"
+                or not fnmatch.fnmatchcase(parts[-1], "settings*.json")
+            ):
+                continue
+            text = read_text(self.root / rel) or ""
+            for number, line in enumerate(text.splitlines(), 1):
+                if re.search(
+                    r"bypassPermissions|dangerously-?skip-?permissions",
+                    line,
+                    re.IGNORECASE,
+                ):
+                    self.add(
+                        "bypass-permissions",
+                        rel,
+                        number,
+                        line,
+                        "committed permission bypass",
+                    )
+
+    def run(self, files: list[str]) -> None:
+        declared = self.tier()
+        named = declared.get("human_todo") if isinstance(declared, dict) else None
+        if isinstance(named, str) and named.strip():
+            self.human_todo_path = _posix(named.strip())
+        for rel in files:
+            if (
+                kind_of(rel) is None
+                or is_history(rel)
+                or is_test(rel)
+                or _parts(rel)[-1] == SELF_NAME
+            ):
+                continue
+            text = read_text(self.root / rel)
+            if text is None:
+                continue
+            self.scanned += 1
+            self.scan_file(rel, text)
+        self.bypass(files)
+        self.agents()
+        self.human_todo()
+
+
+def audit(
+    root,
+    as_of: date | None = None,
+    stale_days: int = DEFAULT_STALE_DAYS,
+    reviewed_since: date | None = None,
+    use_git: bool = True,
+) -> dict:
+    root = Path(root)
+    if not root.is_dir():
+        raise AuditError(f"{root} is not a directory")
+    run = Audit(root.resolve(), as_of or date.today(), stale_days, reviewed_since)
+    run.run(list_files(run.root, use_git))
+    findings = sorted(
+        run.findings,
+        key=lambda f: (
+            SEVERITY_ORDER.index(f["severity"]),
+            f["rule"],
+            f["path"],
+            f["line"],
+        ),
+    )
+    counts: dict[str, int] = {}
+    for finding in findings:
+        counts[finding["rule"]] = counts.get(finding["rule"], 0) + 1
+    return {
+        "schema": SCHEMA,
+        "repo": str(run.root),
+        "as_of": run.as_of.isoformat(),
+        "stale_days": stale_days,
+        "reviewed_since": reviewed_since.isoformat() if reviewed_since else None,
+        "files_scanned": run.scanned,
+        "ok": not findings,
+        "counts": dict(sorted(counts.items())),
+        "suppressed_prose_hits": run.suppressed,
+        "findings": findings,
+    }
+
+
+def summary(report: dict, limit: int = 25) -> str:
+    counts = report["counts"]
+    head = f"conformance {report['repo']}: " + (
+        f"{len(report['findings'])} finding(s): "
+        + ", ".join(f"{k} {v}" for k, v in counts.items())
+        if counts
+        else "clean"
+    )
+    lines = [
+        head,
+        f"  scanned {report['files_scanned']} file(s); prose hits suppressed as dated "
+        f"{report['suppressed_prose_hits']['dated']}, as describing a ban "
+        f"{report['suppressed_prose_hits']['negated']}",
+    ]
+    for finding in report["findings"][:limit]:
+        where = finding["path"] + (f":{finding['line']}" if finding["line"] else "")
+        lines.append(
+            f"  {finding['severity'].upper():6} {finding['rule']:21} {where}  {finding['detail']}"
+        )
+    if len(report["findings"]) > limit:
+        lines.append(f"  ... {len(report['findings']) - limit} more (--json lists all)")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "repo", nargs="?", default=".", help="repository checkout to audit (default: .)"
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="print the machine-readable report"
+    )
+    parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        help="date to measure staleness against (default: today)",
+    )
+    parser.add_argument(
+        "--stale-days",
+        type=int,
+        default=DEFAULT_STALE_DAYS,
+        help=f"tier last_reviewed older than this is stale (default {DEFAULT_STALE_DAYS})",
+    )
+    parser.add_argument(
+        "--reviewed-since",
+        type=date.fromisoformat,
+        help="also flag a tier last_reviewed before this date (e.g. a contract change)",
+    )
+    parser.add_argument(
+        "--no-git", action="store_true", help="walk the tree instead of git ls-files"
+    )
+    args = parser.parse_args(argv)
+    try:
+        report = audit(
+            args.repo, args.as_of, args.stale_days, args.reviewed_since, not args.no_git
+        )
+    except AuditError as exc:
+        print(f"conformance: {exc}", file=sys.stderr)
+        return 2
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(
+            errors="replace"
+        )  # a legacy console code page must not crash the report
+    print(json.dumps(report, indent=2) if args.json else summary(report))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
