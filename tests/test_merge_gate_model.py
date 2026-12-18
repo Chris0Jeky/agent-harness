@@ -6,6 +6,7 @@ import json
 from contextlib import redirect_stdout
 from pathlib import Path
 import unittest
+from unittest import mock
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts" / "merge_gate_model.py"
 spec = importlib.util.spec_from_file_location("merge_gate_model", MODULE)
@@ -19,13 +20,15 @@ HAPPY = [
     "proof_pass",
     "publish",
     "review_pass",
+    "lens_pass",  # the default size tier is large: law 2g's pair
     "ci_green",
 ]
+BUILT = HAPPY[:5]  # leased, built, proven and published
 AGED = ["tick"] * model.AGE_MINUTES
 
 
-def run(events, authority="free", mutants=frozenset()):
-    state = model.initial(authority)
+def run(events, authority="free", mutants=frozenset(), size="large"):
+    state = model.initial(authority, size)
     for event in events:
         successor = model.step(state, event, mutants)
         if successor is None:
@@ -75,11 +78,20 @@ class ExhaustiveTests(unittest.TestCase):
             "early_critical": ("illegal_merge", "review rounds"),
             "tick_before_push": ("illegal_merge", "aged"),
             "unfixed_critical": ("illegal_merge", "review rounds"),
+            # global law 2g's size tiers and proof route, 2f's aging exemption
+            "pair_skipped": ("illegal_merge", "lens"),
+            "unpaired_lens": ("illegal_merge", "lens"),
+            "aging_exempt_large": ("illegal_merge", "aged"),
+            "oracle_on_seam": ("illegal_merge", "reviewed"),
+            "stale_oracle": ("illegal_merge", "reviewed"),
+            "lens_replaces_review": ("illegal_merge", "reviewed"),
+            "tiny_skips_checks": ("illegal_merge", "green CI"),
         }
         self.assertEqual(set(expected), set(model.MUTANTS))
         for mutant, (kind, fragment) in expected.items():
             with self.subTest(mutant=mutant):
-                result = model.model_check(frozenset({mutant}))
+                sizes = model.MUTANT_SIZES.get(mutant, ("large",))
+                result = model.model_check(frozenset({mutant}), sizes)
                 self.assertFalse(result["ok"])
                 self.assertTrue(
                     any(
@@ -91,11 +103,13 @@ class ExhaustiveTests(unittest.TestCase):
 
     def test_counterexample_traces_replay_to_the_violation(self):
         mutants = frozenset({"no_age_gate"})
-        result = model.model_check(mutants)
+        result = model.model_check(mutants, ("large",))
         violation = next(
             v for v in result["violations"] if v["kind"] == "illegal_merge"
         )
-        state = run(violation["trace"], violation["authority"], mutants)
+        state = run(
+            violation["trace"], violation["authority"], mutants, violation["size"]
+        )
         self.assertEqual(state.phase, "MergeReady")
         obs = model.Observer()
         for event in violation["trace"]:
@@ -113,7 +127,8 @@ class AbstractionTests(unittest.TestCase):
     def walks(self, mutants, count=60):
         """Yield (state, observer, event, successor) along seeded walks, final states included."""
         for trace in model.random_traces(count, seed=7, max_steps=80, mutants=mutants):
-            state, obs = model.initial(trace["authority"]), model.Observer()
+            state = model.initial(trace["authority"], trace["size"])
+            obs = model.Observer()
             for event in trace["events"] + [None]:
                 successor = None if event is None else model.step(state, event, mutants)
                 yield state, obs, event, successor
@@ -166,7 +181,7 @@ class AbstractionTests(unittest.TestCase):
 
         model.step = owner_only
         self.addCleanup(setattr, model, "step", original)
-        result = model.model_check()
+        result = model.model_check(sizes=("tiny",))
         self.assertTrue(any(v["kind"] == "liveness" for v in result["violations"]))
 
 
@@ -218,15 +233,28 @@ class LawScenarioTests(unittest.TestCase):
         rounds_spent = HAPPY[:5] + [
             "review_changes", "fix_logic", "proof_pass", "publish", "review_pass", "ci_red",
         ]  # fmt: skip
-        logic = run(rounds_spent + ["fix_logic", "proof_pass", "publish"])
+        logic = run(rounds_spent + ["fix_logic", "proof_pass", "publish"], size="risky")
         self.assertEqual(logic.phase, "Parked")
         state = run(
             rounds_spent
-            + ["fix_mechanical", "proof_pass", "publish", "ci_green"]
+            + ["fix_mechanical", "proof_pass", "publish", "lens_pass", "ci_green"]
             + AGED
-            + ["evaluate", "merge"]
+            + ["evaluate", "merge"],
+            size="risky",
         )
         self.assertEqual(state.phase, "Merged")
+
+    def test_outside_a_seam_only_the_proof_route_carries_logic_past_the_last_round(
+        self,
+    ):
+        rounds_spent = BUILT + [
+            "review_changes", "fix_logic", "proof_pass", "publish", "review_pass", "ci_red",
+            "fix_logic", "proof_pass", "publish",
+        ]  # fmt: skip
+        state = run(rounds_spent)
+        self.assertEqual(state.phase, "Review")
+        self.assertFalse(enabled(state, "review_pass"))  # no round is left
+        self.assertEqual(model.step(state, "oracle_pass").phase, "AgeGate")
 
     def test_retarget_keeps_the_review_but_reproves_ci_without_resetting_age(self):
         state = run(HAPPY + ["tick", "retarget"])
@@ -258,7 +286,9 @@ class LawScenarioTests(unittest.TestCase):
         spent = HAPPY[:5] + [
             "review_changes", "fix_logic", "proof_pass", "publish", "review_pass",
         ]  # fmt: skip
-        parked = run(spent + ["refresh_conflict", "proof_pass", "publish"])
+        parked = run(
+            spent + ["refresh_conflict", "proof_pass", "publish"], size="risky"
+        )
         self.assertEqual(parked.phase, "Parked")  # no round left to review it
 
     def test_a_refresh_merge_commit_is_a_new_head_that_ages_again(self):
@@ -284,12 +314,99 @@ class LawScenarioTests(unittest.TestCase):
         self.assertEqual(state.phase, "OwnerBlocked")
 
 
+class SizeTierTests(unittest.TestCase):
+    """Global law 2g's size tiers, its proof route, and law 2f's aging exemption."""
+
+    def test_a_tiny_change_owes_no_review_and_need_not_age(self):
+        state = run(BUILT, size="tiny")
+        self.assertEqual(state.phase, "AgeGate")
+        self.assertFalse(enabled(state, "evaluate"))  # its checks must still be green
+        state = run(BUILT + ["ci_green", "evaluate", "merge"], size="tiny")
+        self.assertEqual(state.phase, "Merged")
+
+    def test_a_small_change_owes_one_fresh_review_and_need_not_age(self):
+        state = run(BUILT + ["ci_green"], size="small")
+        self.assertEqual(state.phase, "Review")
+        self.assertEqual(run(BUILT + ["lens_pass"], size="small").phase, "Review")
+        state = run(BUILT + ["review_pass", "ci_green", "evaluate"], size="small")
+        self.assertEqual(state.phase, "MergeReady")
+
+    def test_a_large_change_owes_the_pair_once_and_ages(self):
+        state = run(BUILT + ["review_pass", "ci_green"])
+        self.assertEqual(state.phase, "Review")  # the lens is still owed
+        self.assertFalse(enabled(state, "review_pass"))  # not a second fresh review
+        state = run(BUILT + ["review_pass", "lens_pass", "ci_green"])
+        self.assertEqual(state.phase, "AgeGate")
+        self.assertFalse(enabled(state, "evaluate"))
+        # the lens runs once, not per push: a logic fix owes only the fresh review again
+        state = run(HAPPY[:-1] + ["ci_red", "fix_logic", "proof_pass", "publish"])
+        self.assertEqual((state.phase, state.paired), ("Review", True))
+        self.assertEqual(model.step(state, "review_pass").phase, "AgeGate")
+
+    def test_the_pair_forms_on_one_head(self):
+        # a lens on logic the fresh review never saw does not complete the pair (#601 lens)
+        state = run(
+            BUILT
+            + ["lens_pass", "ci_red", "fix_logic", "proof_pass", "publish"]
+            + ["review_pass", "ci_green"],
+            size="risky",
+        )
+        self.assertEqual((state.phase, state.paired), ("Review", False))
+        state = model.step(state, "lens_pass")  # the lens may run again until it pairs
+        self.assertEqual((state.phase, state.paired), ("AgeGate", True))
+
+    def test_the_proof_route_stands_in_outside_a_seam_for_one_exact_head(self):
+        state = run(BUILT + ["oracle_pass"])
+        self.assertEqual(state.phase, "AgeGate")
+        self.assertFalse(enabled(state, "evaluate"))  # aging is unchanged
+        state = run(
+            BUILT + ["oracle_pass", "ci_red", "fix_mechanical", "proof_pass", "publish"]
+        )
+        self.assertEqual(state.phase, "Review")  # proof for the old head is stale
+        state = run(BUILT + ["oracle_pass"], size="risky")
+        self.assertEqual(state.phase, "Review")  # never on a pair-keeping seam
+
+
+class LadderTests(unittest.TestCase):
+    """Global law 10's impact ladder: the table against the law, over every input."""
+
+    def test_the_ladder_matches_the_law_and_every_mutant_is_caught(self):
+        self.assertTrue(model.ladder_check()["ok"])
+        for mutant in model.LADDER_MUTANTS:
+            with self.subTest(mutant=mutant):
+                self.assertFalse(model.ladder_check(frozenset({mutant}))["ok"])
+
+    def test_named_rungs(self):
+        allows = model.ladder_allows
+        self.assertTrue(allows("ember", "muse", "low", "matching", "worker", False))
+        self.assertFalse(allows("ember", "muse", "medium", "matching", "worker", False))
+        self.assertTrue(allows("wonder", "muse", "medium", "matching", "worker", False))
+        self.assertFalse(allows("wonder", "muse", "medium", "none", "worker", False))
+        self.assertFalse(
+            allows("wonder-full", "muse", "high", "matching", "worker", True)
+        )
+        self.assertFalse(
+            allows("wonder-full", "muse", "high", "matching", "driver", False)
+        )
+        self.assertTrue(
+            allows("wonder-full", "muse", "high", "matching", "driver", True)
+        )
+        self.assertFalse(
+            allows("deepseek", "opencode", "unmeasured", "matching", "worker", True)
+        )
+        self.assertFalse(allows("spark", "muse", "low", "matching", "driver", True))
+        self.assertTrue(
+            allows("strong", "claude", "unmeasured", "none", "worker", False)
+        )
+        self.assertFalse(allows("strong", "vibe", "low", "mismatched", "driver", True))
+
+
 class CliTests(unittest.TestCase):
     def test_traces_are_seeded_and_replayable(self):
         first = list(model.random_traces(20, seed=3))
         self.assertEqual(first, list(model.random_traces(20, seed=3)))
         for trace in first:
-            state = model.initial(trace["authority"])
+            state = model.initial(trace["authority"], trace["size"])
             self.assertEqual(len(trace["refused"]), len(trace["events"]) + 1)
             for index, event in enumerate(trace["events"] + [None]):
                 for refused in trace["refused"][index]:
@@ -301,7 +418,7 @@ class CliTests(unittest.TestCase):
 
     def test_counters_are_checked_on_raw_successors(self):
         """Violations are read from the uncollapsed successor, which terminal collapse would hide."""
-        result = model.model_check(frozenset({"third_round"}))
+        result = model.model_check(frozenset({"third_round"}), ("large",))
         self.assertTrue(
             any(
                 v["kind"] == "state" and "review rounds" in v["detail"]
@@ -318,9 +435,18 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(trace["phases"]), 2)
 
     def test_all_mutants_cli_exits_zero_only_when_every_mutant_is_caught(self):
+        # The exhaustive class proves every mutant; the CLI's wiring needs only one per tier kind.
+        subset = {
+            name: model.MUTANTS[name] for name in ("no_age_gate", "tiny_skips_checks")
+        }
+        out = io.StringIO()
+        with mock.patch.object(model, "MUTANTS", subset), redirect_stdout(out):
+            code = model.main(["check", "--all-mutants"])
+        self.assertEqual(code, 0)
+        self.assertTrue(all(json.loads(out.getvalue())["mutants_caught"].values()))
         out = io.StringIO()
         with redirect_stdout(out):
-            code = model.main(["check", "--all-mutants"])
+            code = model.main(["ladder", "--all-mutants"])
         self.assertEqual(code, 0)
         self.assertTrue(all(json.loads(out.getvalue())["mutants_caught"].values()))
 

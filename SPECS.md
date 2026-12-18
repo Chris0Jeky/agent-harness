@@ -45,7 +45,10 @@ This repository's own deltas from the global merge rules:
 - `templates/hooks/dispatch.py` changes are T4-class whatever this repository's tier. They need the
   smoke suite, the unit tests, and an independent read-only review, per CLAUDE.md's change rules.
 - Everything else follows the global laws at this repository's declared tier (T3 workshop, push
-  and merge free).
+  and merge free): law 2g's size tiers and proof route, law 2f's aging and its exemption, law 10's
+  impact ladder, all merged through claude-config `tools/estate_merge.py`.
+- `scripts/merge_gate_model.py`, its mutation set and `scripts/estate_conformance.py` are gates
+  wherever they sit (law 2g): a change to them keeps the review pair whatever its size.
 
 ## §2 `.agent-harness/tier.json` schema
 
@@ -68,7 +71,9 @@ This repository's own deltas from the global merge rules:
 ```
 
 - `authority.push` / `.merge`: `free` | `gated` | `human-only` (the dial: leave-PRs-open →
-  push-gated-like-merge → merge-behind-full-gate).
+  push-gated-like-merge → merge-behind-full-gate). `free` is the estate default, not drift.
+  There is deliberately no impact or model field: law 10's impact class comes from the paths and
+  seams a head changes (`tools/estate_merge.py`), never from a declaration or the model's word.
 - `flags.relaxed_work_loss_guards`: declared relaxed-git posture — work-loss guards
   (`reset --hard`, `clean -f`, `checkout -- .`, `restore .`) stay ALLOW below T4/wave_mode
   instead of the T3 ask. IGNORED at T4 and under `wave_mode`; the irreversible floor is
@@ -1019,10 +1024,16 @@ single home for the step-by-step, and global law 2 (claude-config `rules/laws.md
 contract it executes — one review round, one severity-bar triage (confirmed CRITICAL/HIGH fix
 commits only; the rest tracked or declined on the thread), one fix round verified against the
 fix diff (a fresh-context pass is owed only when the fixes changed logic or the risk boundary,
-global law 2g; a manual `@codex review` is never a per-fix step, global law 2f) — then ship or park. Tier changes WHO reviews and how many eyes the single
-round gets (T1-T3 one independent pass, with a second distinct lens at T3 only for genuinely
-high-risk work; T4 the repo's declared full gate (canonically two adversarial reviews)), never
-how many rounds run.
+global law 2g; a manual `@codex review` is never a per-fix step, global law 2f) — then ship or park. Size changes WHETHER and how
+many reviewers the round needs (law 2g: none for about 15 changed lines or fewer outside tests with
+green checks and a regression test; the fresh-context review alone up to about 50; the review pair
+above that and on any pair-keeping seam; an oracle proof at the exact head standing in outside a
+seam), and law 2f waives aging only for about 50 lines or fewer touching no risky seam. Tier
+changes WHO reviews and how many eyes the single round gets (a second distinct lens at T3 only for
+genuinely high-risk work; T4 the repo's declared full gate (canonically two adversarial reviews)),
+never how many rounds run. The merge itself goes through `tools/estate_merge.py`, which also holds
+law 10's impact ladder. `scripts/merge_gate_model.py check` model-checks the size tiers, proof
+route and aging exemption; `ladder` checks the ladder table against law 10's text.
 
 ## §15 Learning-plane contracts (L1 lab; draft 2026-10-08)
 
