@@ -71,16 +71,38 @@ DRIFTED = {
     # A product doc that names a route is reported low, for a human to classify.
     "docs/GUIDE.md": "Merge with `gh pr merge --merge` once green.\n",
     # A sentence that opens with a merge and then waives review still binds.
-    "agents/ship.md": "Merge when checks pass. No review rounds, no reviewer.\n",
+    "agents/ship.md": (
+        "Merge when checks pass. No review rounds, no reviewer.\n"
+        "Docs-only PRs auto-merge with no review.\n"
+    ),
+    # Lens findings on #602: a heading that only mentions a record word or forbids one method,
+    # a guard word in a shell condition, and a permission comment after a bare merge hide nothing.
+    "agents/heads.md": (
+        "## Preserve commit history\n\nRun gh pr merge 42.\n\n## Never squash\n\n"
+        "Run gh pr merge 43 --merge.\n\n## History\n\nWe ran gh pr merge 1.\n"
+        # a deeper heading ends a Never list; a setext heading ends a record section
+        "\n## Never\n\n- squash\n\n### Instead\n\nLand with gh pr merge 9.\n"
+        "\n## Changelog\n\n- x\n\nUsage\n-----\n\nRun gh pr merge 10.\n"
+    ),
+    # A task runner runs its strings: package.json is not a data file.
+    "package.json": '{"scripts": {"land": "gh pr merge --merge"}}\n',
+    "scripts/cond.sh": (
+        '#!/bin/sh\ntest -z "$BLOCKERS" && gh pr merge 42\n'
+        "gh pr merge 43 # Bash(gh pr merge:*)\n"
+        'run "gh pr merge 44"\n'
+    ),
+    # A shell comment inside a code fence is not a heading: the route after it still binds.
+    "agents/land.md": "Land it:\n\n```sh\n# History of the queue\ngh pr merge 7 --merge\n```\n",
     # Reviewed exceptions: one used, one unused, one with no reason.
     ".github/workflows/sync.yml": 'run: gh pr merge "$N" --merge --match-head-commit "$H"\n',
+    # Written over several lines, the allow file quotes the route it covers: never a finding.
     ".agent-harness/conformance-allow.json": json.dumps(
         {
             "allow": [
                 {
                     "rule": "merge-route",
                     "path": ".github/workflows/*.yml",
-                    "match": "--match-head-commit",
+                    "match": 'gh pr merge "$N"',
                     "reason": "bot merge of generated sites",
                     "decided": "2026-12-18",
                 },
@@ -94,11 +116,19 @@ DRIFTED = {
                 {
                     "rule": "merge-route",
                     "path": "docs/*.md",
+                    "match": " ",
+                    "reason": "an empty match would cover every line",
+                    "decided": "2026-12-18",
+                },
+                {
+                    "rule": "merge-route",
+                    "path": "docs/*.md",
                     "reason": "r",
                     "decided": "soon",
                 },
             ]
-        }
+        },
+        indent=2,
     ),
     ".muse/agents.json": '{"agents": {"scout": {"model":"haiku"}}}\n',
     ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
@@ -152,6 +182,16 @@ EXPECTED_DRIFTED = {
     ("merge-route", "scripts/land.sh", 4, "high"),
     ("merge-route", "docs/GUIDE.md", 1, "low"),
     ("merge-route", "agents/ship.md", 1, "high"),
+    ("merge-route", "agents/land.md", 5, "high"),
+    ("merge-route", "agents/heads.md", 3, "high"),
+    ("merge-route", "agents/heads.md", 7, "high"),
+    ("merge-route", "agents/heads.md", 19, "high"),
+    ("merge-route", "agents/heads.md", 28, "high"),
+    ("merge-route", "agents/ship.md", 2, "high"),
+    ("merge-route", "package.json", 1, "high"),
+    ("merge-route", "scripts/cond.sh", 2, "high"),
+    ("merge-route", "scripts/cond.sh", 3, "high"),
+    ("merge-route", "scripts/cond.sh", 4, "high"),
     ("allow-unused", ".agent-harness/conformance-allow.json", 0, "low"),
     ("allowed", ".github/workflows/sync.yml", 1, "high"),
     ("allow-invalid", ".agent-harness/conformance-allow.json", 0, "medium"),
@@ -160,6 +200,9 @@ EXPECTED_DRIFTED = {
 }
 
 # Lawful text that must yield no finding: the contract describing itself, history, tests, `merge: free`.
+# Three invalid allow entries share one key; the allowed finding's key is not a finding.
+DRIFTED_FINDINGS = len(EXPECTED_DRIFTED) + 2 - 1
+
 CLEAN = {
     ".agent-harness/tier.json": "\ufeff"  # a byte-order mark is still JSON
     + json.dumps(
@@ -266,8 +309,7 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertEqual(keyed(report), EXPECTED_DRIFTED)
         self.assertFalse(report["ok"])
         self.assertEqual(report["schema"], "estate-conformance/1")
-        # two invalid allow entries share one key; allowed findings carry their own key
-        self.assertEqual(sum(report["counts"].values()), len(EXPECTED_DRIFTED) - 1 + 1)
+        self.assertEqual(sum(report["counts"].values()), DRIFTED_FINDINGS)
         # the reviewed exception moved the bot merge out of the findings, with its reason
         self.assertEqual(
             [(f["path"], f["allowed_by"]["decided"]) for f in report["allowed"]],
@@ -386,7 +428,7 @@ class ConformanceCliTests(unittest.TestCase):
         code, text = self.cli(str(drifted), "--json")
         self.assertEqual(code, 1)
         report = json.loads(text)
-        self.assertEqual(len(report["findings"]), len(EXPECTED_DRIFTED))
+        self.assertEqual(len(report["findings"]), DRIFTED_FINDINGS)
         self.assertTrue(
             {"rule", "severity", "surface", "path", "line", "excerpt", "detail"}
             <= set(report["findings"][0])
@@ -404,6 +446,34 @@ def _noop(self, *args, **kwargs):
 
 MUTANTS = {
     "precision: record headings ignored": ("RECORD_HEADING", lambda m: NEVER),
+    "precision: any heading naming a record word opens a record": (
+        "RECORD_HEADING",
+        lambda m: re.compile(r"^(#{1,6})\s+.*\bhistory\b", re.IGNORECASE),
+    ),
+    "precision: a heading that forbids one thing opens a prohibition": (
+        "PROHIBITION_HEADING",
+        lambda m: re.compile(r"^(#{1,6})\s+never\b", re.IGNORECASE),
+    ),
+    "precision: a guard anywhere before a command excuses it": (
+        "_literal_start",
+        lambda m: lambda line, start: 0,
+    ),
+    "precision: code fences ignored": ("FENCE", lambda m: NEVER),
+    "precision: setext headings ignored": ("SETEXT", lambda m: NEVER),
+    "precision: a deeper heading stays inside a Never list": (
+        "CLOSES_ON_ANY_HEADING",
+        lambda m: frozenset(),
+    ),
+    "precision: task-runner config read as data": ("EXECUTABLE_CONFIG", lambda m: ()),
+    "precision: a hyphenated merge is no merge": (
+        "MERGE_CONTEXT",
+        lambda m: re.compile(r"(?<![\w/.-])merg(?:e|es|ed|ing)\b(?![-./]\w)", re.I),
+    ),
+    "allow: the allow file audits itself": ("SELF_FILES", lambda m: ()),
+    "allow: an empty match accepted": (
+        "_valid_match",
+        lambda m: lambda match: match is None or isinstance(match, str),
+    ),
     "precision: prohibition headings ignored": ("PROHIBITION_HEADING", lambda m: NEVER),
     "precision: merge context matches file names": (
         "MERGE_CONTEXT",

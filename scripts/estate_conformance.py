@@ -301,18 +301,29 @@ ESTATE_MERGE_GLOSS = re.compile(
 )
 
 # A doc section that records what was, or lists what is forbidden, is not an instruction to do it.
+# The record word opens the heading ("## History", "## 3. Release notes 1.2"), never sits inside one
+# ("## Preserve commit history"); a prohibition heading is the prohibition alone ("## Never:"), never a
+# sentence ("## Never squash" forbids one method, not every instruction under it).
 RECORD_HEADING = re.compile(
-    r"^(#{1,6})\s+.*\b(?:change\s?log|history|release notes|what changed|retro\w*|post-?mortems?|"
-    r"incidents?|decision log|timeline|archive)\b",
+    r"^(#{1,6})\s+(?:[\d.)]+\s*)?(?:change\s?log|history|release notes|what changed|retro\w*|"
+    r"post-?mortems?|incidents?|decision log|timeline|archive)\b",
     re.IGNORECASE,
 )
 PROHIBITION_HEADING = re.compile(
-    r"^(#{1,6})\s+(?:never|do not|don't|must not|forbidden|prohibited|not allowed|avoid)\b",
+    r"^(#{1,6})\s+(?:never|do not|don't|must not|forbidden|prohibited|not allowed|avoid)\s*:?\s*$",
     re.IGNORECASE,
 )
 HEADING = re.compile(r"^(#{1,6})\s")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+# A setext underline makes the text line above it a heading: === level 1, --- level 2.
+SETEXT = re.compile(r"^\s{0,3}(=+|-+)\s*$")
+# A prohibition section is a list; any heading after it, deeper ones too, starts new guidance.
+# A record section keeps its deeper headings (## Changelog, ### 1.2.0).
+CLOSES_ON_ANY_HEADING = frozenset({"prohibition"})
 ALLOW_FILE = ".agent-harness/conformance-allow.json"
 ALLOW_REQUIRED = ("rule", "path", "reason", "decided")
+# The audit's own inputs quote the routes they cover: never findings themselves.
+SELF_FILES = (ALLOW_FILE,)
 # A route a product doc only describes is reported low; scripts and agent surfaces keep high.
 PRODUCT_DOC_LOW = frozenset({"merge-route"})
 # In code, wording never excuses these: `gh pr merge 42 || echo "not merged"` still merges.
@@ -350,11 +361,25 @@ MERGE_ROUTES = (
 )
 # Word forms a CLI option table or a product's prose also spells: read only in agent-surface docs.
 PROSE_ONLY_ROUTES = (MERGE_ROUTES[3][1], MERGE_ROUTES[4][1])
-# The verb, not a file name (gate-and-merge.md) or a property (mergeability).
+# The verb (auto-merge too), not a file name (gate-and-merge.md) or a property (mergeability).
 MERGE_CONTEXT = re.compile(
-    r"(?<![\w/.-])merg(?:e|es|ed|ing)\b(?![-./]\w)", re.IGNORECASE
+    r"(?<![\w/.])merg(?:e|es|ed|ing)\b(?![-./]\w)", re.IGNORECASE
 )
-# Data files hold strings, not instructions: a merge route there is an anchor or a label.
+# Data files hold strings, not instructions: a merge route there is an anchor or a label. A task
+# runner's or CI's config runs its strings, so it is never data.
+EXECUTABLE_CONFIG = (
+    "package.json",
+    "taskfile.yml",
+    "taskfile.yaml",
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+    ".pre-commit-config.yaml",
+    "lefthook.yml",
+    ".circleci/*",
+    ".buildkite/*",
+    ".github/*",
+)
 DATA_SUFFIXES = (
     ".json",
     ".jsonc",
@@ -371,13 +396,16 @@ PERMISSION_PATTERN = re.compile(
     r"\b(?:Bash|Shell|PowerShell)\(\s*gh\s+pr\s+merge", re.IGNORECASE
 )
 # A guard on a merge ("before every `gh pr merge`, check the estop") or a deny list.
+# Only a list of commands may stand between "before" and the route: "Before lunch, `gh pr merge`" binds.
 PRECONDITION = re.compile(
     r"\b(?:before|prior to|ahead of)\s+(?:(?:any|every|each|a|the|running)\s+)*(?:bare\s+)?"
-    r"(?:(?:`[^`]*`|[\w./-]+)\s*(?:,|\band\b|\bor\b)\s*)*`?$",
+    r"(?:`[^`]*`\s*(?:,|\band\b|\bor\b)\s*)*`?$",
     re.IGNORECASE,
 )
+# A deny or block list's own key, the literal holding the route following it: BLOCKED = ["gh pr merge"].
 GUARD_CONTEXT = re.compile(
-    r"(?:\b|_)(?:deny|denied|denies|block\w*|forbid\w*|disallow\w*|reject\w*|refus\w*|tripwire)(?:\b|_)",
+    r"[\w.]*(?:deny|denied|denies|block\w*|forbid\w*|disallow\w*|reject\w*|refus\w*|tripwire)[\w.]*"
+    r"[\"']?\s*[:=]\s*[\[({]?\s*(?:[\"'][^\"']*[\"']\s*,\s*)*$",
     re.IGNORECASE,
 )
 PROHIBITION = re.compile(
@@ -438,6 +466,35 @@ EXPIRY = re.compile(
 )
 NEW_BLOCK = re.compile(r"^\s*(?:[-*+] |\d+[.)] |#|\||```|~~~)")
 INBOX_HEADING = re.compile(r"^#{1,6}\s+owner inbox\b", re.IGNORECASE)
+
+
+def _executable_config(rel: str) -> bool:
+    lowered = rel.lower()
+    return any(
+        fnmatch.fnmatchcase(lowered, pattern) or _parts(lowered)[-1] == pattern
+        for pattern in EXECUTABLE_CONFIG
+    )
+
+
+def _valid_match(match) -> bool:
+    """An absent match covers the whole path; an empty one would cover every line silently."""
+    return match is None or (isinstance(match, str) and bool(match.strip()))
+
+
+def _literal_start(line: str, start: int) -> int | None:
+    """Where the quoted string holding ``line[start]`` opens, or None when it is outside one."""
+    quote, opened, index = None, None, 0
+    while index < start:
+        char = line[index]
+        if quote and char == "\\":
+            index += 2
+            continue
+        if quote is None and char in "\"'":
+            quote, opened = char, index
+        elif char == quote:
+            quote, opened = None, None
+        index += 1
+    return opened
 
 
 class AuditError(Exception):
@@ -597,25 +654,49 @@ class Audit:
         name = _parts(rel)[-1]
         if name in LOG_NAMES or name == _parts(self.human_todo_path)[-1]:
             return
-        owns_route = (
-            name in ROUTE_OWNERS
-            or name.endswith(DATA_SUFFIXES)
-            and (surface_of(rel) == "product")
+        if rel in SELF_FILES:
+            return
+        owns_route = name in ROUTE_OWNERS or (
+            name.endswith(DATA_SUFFIXES)
+            and surface_of(rel) == "product"
+            and not _executable_config(rel)
         )
         previous = ""
         section_level = 0  # inside a record or prohibition section opened at this level
+        section_kind = ""
+        fence = (
+            None  # the open code fence's marker: a `# comment` inside it is no heading
+        )
         for number, line in enumerate(text.splitlines(), 1):
             structured = number <= frontmatter_end or kind in ("config", "script")
             if kind == "doc":
-                heading = HEADING.match(line)
+                marker = FENCE.match(line)
+                if marker and (fence is None or marker.group(1).startswith(fence)):
+                    fence = None if fence else marker.group(1)[:3]
+                heading = None if fence or marker else HEADING.match(line)
+                level, title = 0, line
                 if heading:
                     level = len(heading.group(1))
-                    if section_level and level <= section_level:
-                        section_level = 0
-                    if not section_level and (
-                        RECORD_HEADING.match(line) or PROHIBITION_HEADING.match(line)
+                elif (
+                    not fence
+                    and number > frontmatter_end
+                    and previous.strip()
+                    and not NEW_BLOCK.match(previous)
+                    and SETEXT.match(line)
+                ):
+                    underline = SETEXT.match(line).group(1)
+                    level, title = (1 if underline[0] == "=" else 2), "# " + previous
+                if level:
+                    if section_level and (
+                        level <= section_level or section_kind in CLOSES_ON_ANY_HEADING
                     ):
-                        section_level = level
+                        section_level, section_kind = 0, ""
+                    if not section_level:
+                        title = "#" * level + " " + title.lstrip("#").strip()
+                        if RECORD_HEADING.match(title):
+                            section_level, section_kind = level, "record"
+                        elif PROHIBITION_HEADING.match(title):
+                            section_level, section_kind = level, "prohibition"
                 elif section_level and line.strip():
                     self.suppressed["section"] += 1
                     previous = line
@@ -725,22 +806,38 @@ class Audit:
             sentence_begin = found.end()
         if PRECONDITION.search(line[sentence_begin:start]):
             return True
-        if PERMISSION_PATTERN.search(line):
+        # A permission rule names its own command: the route must be inside the rule itself.
+        if any(
+            rule.start() < start < rule.end()
+            for rule in PERMISSION_PATTERN.finditer(line)
+        ):
             return True
-        # In code a deny list or a prohibition names the route before it: MERGE_DENY = [...],
-        # "never run `gh pr merge`". Text after the hit (|| echo "not merged") excuses nothing.
-        return kind != "doc" and bool(
-            GUARD_CONTEXT.search(line[:start])
-            or PROHIBITION.search(line[sentence_begin:start])
+        if kind == "doc":
+            return False
+        # In code, only a string literal is data: a deny list's entry (BLOCKED = ["gh pr merge"]) or
+        # a prompt that forbids the route ("never run `gh pr merge`"). A command is never excused,
+        # whatever words surround it (test -z "$BLOCKERS" && gh pr merge).
+        opened = _literal_start(line, start)
+        if opened is None:
+            return False
+        return bool(
+            GUARD_CONTEXT.search(line[:opened])
+            or PROHIBITION.search(line[opened:start])
         )
 
     def _merge_routes(self, rel, number, original, kind):
         line = ESTATE_MERGE_GLOSS.sub("estate_merge", original)
         for label, pattern in MERGE_ROUTES:
-            found = pattern.search(line)
+            # the first occurrence no guard covers: a guarded one never shields a later bare one
+            found = next(
+                (
+                    hit
+                    for hit in pattern.finditer(line)
+                    if not self._guarded(line, hit.start(), kind)
+                ),
+                None,
+            )
             if not found:
-                continue
-            if self._guarded(line, found.start(), kind):
                 continue
             if pattern in PROSE_ONLY_ROUTES and (
                 kind != "doc" or surface_of(rel) != "agent"
@@ -985,11 +1082,7 @@ def _allow_entries(run: "Audit") -> list[tuple[int, dict]]:
             for key in ALLOW_REQUIRED
         )
         match = entry.get("match") if isinstance(entry, dict) else None
-        if not (
-            fields_ok
-            and _iso_date(entry.get("decided"))
-            and (match is None or isinstance(match, str))
-        ):
+        if not (fields_ok and _iso_date(entry.get("decided")) and _valid_match(match)):
             run.add(
                 "allow-invalid",
                 ALLOW_FILE,
