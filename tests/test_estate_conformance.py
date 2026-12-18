@@ -894,7 +894,7 @@ class ContractLockTests(unittest.TestCase):
             },
         )
         moved = conformance.contract_facts(
-            LAWS.replace("One real review", "One  real\n review")
+            LAWS.replace("age three minutes", "age  three\n minutes")
         )
         self.assertEqual(moved, facts)
         edited = conformance.contract_facts(
@@ -908,6 +908,16 @@ class ContractLockTests(unittest.TestCase):
         # law 2 ends where law 3 opens: its continuation line belongs to it
         tail = conformance.contract_facts(LAWS.replace("absent CI", "missing CI"))
         self.assertEqual({k for k in facts if facts[k] != tail[k]}, {"law-2-ci"})
+
+    def test_a_stale_laws_file_lends_no_fact_another_laws_text(self):
+        old = (
+            "1. **Never merge with failing CI.** Investigate.\n"
+            "2. **Review every PR.** Heads age three minutes.\n"
+            "5. **Surface human actions.** Name the file.\n"
+            "9. **Know the tier.** T0 tombstone - T4 live wire.\n"
+            "10. **Merge tested work.** Each model has its rung.\n"
+        )
+        self.assertEqual(conformance.contract_facts(old), {})
 
     def test_lock_round_trip_and_drift(self):
         repo = make_repo(self.root / "r", CLEAN)

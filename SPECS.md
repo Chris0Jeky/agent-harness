@@ -49,7 +49,7 @@ This repository's own deltas from the global merge rules:
 - `templates/hooks/dispatch.py` changes are T4-class whatever this repository's tier. They need the
   smoke suite, the unit tests, and an independent read-only review, per CLAUDE.md's change rules.
 - Everything else follows the global laws at this repository's declared tier (T3 workshop, push
-  and merge free): law 3g's size tiers and proof route, law 3f's aging and its exemption, law 4's
+  and merge free): global law 3g's size tiers and proof route, 3f's aging and its exemption, law 4's
   impact ladder, all merged through claude-config `tools/estate_merge.py`.
 - `scripts/merge_gate_model.py`, its mutation set and `scripts/estate_conformance.py` are gates
   wherever they sit (law 3g): a change to them keeps the review pair whatever its size.

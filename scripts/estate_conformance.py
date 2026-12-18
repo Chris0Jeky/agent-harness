@@ -435,7 +435,7 @@ PROHIBITION = re.compile(
 COMMENT_LINE = re.compile(r"^\s*(?:#|//)")
 # Law 3g's own no-review tier is lawful wording, not a contradiction (2g before 2026-12-18).
 SIZE_TIER = re.compile(
-    r"\b15\b|size tier|no-review tier|\b[23]g\b|proof route|oracle", re.IGNORECASE
+    r"\b15\b|size tier|no-review tier|(?-i:\b[23]g\b)|proof route|oracle", re.IGNORECASE
 )
 REVIEW_RULES = (
     (
@@ -581,13 +581,15 @@ FROZEN_STATUS = frozenset({"frozen", "tombstone"})
 LOCK_FILE = ".agent-harness/contract.lock"
 LOCK_SCHEMA = "estate-contract-lock/1"
 # fact id -> the line that opens its block in the laws file; a block runs to the next opener.
+# Number and title must both match: after a renumbering, a stale laws file lacks the fact instead
+# of lending it another law's text.
 CONTRACT_FACTS = {
-    "law-2-ci": re.compile(r"^2\. "),
-    "law-3-review": re.compile(r"^3\. "),
-    "law-4-merge": re.compile(r"^4\. "),
-    "law-5-tier": re.compile(r"^5\. "),
-    "law-7-human-todo": re.compile(r"^7\. "),
-    "law-9-roster": re.compile(r"^9\. "),
+    "law-2-ci": re.compile(r"^2\. \*\*Never merge"),
+    "law-3-review": re.compile(r"^3\. \*\*One real review"),
+    "law-4-merge": re.compile(r"^4\. \*\*Merge through"),
+    "law-5-tier": re.compile(r"^5\. \*\*Authority"),
+    "law-7-human-todo": re.compile(r"^7\. \*\*The owner"),
+    "law-9-roster": re.compile(r"^9\. \*\*Right model"),
 }
 BLOCK_OPENER = re.compile(r"^(?:\d+\. |#{1,6} )")
 # What makes a repository rely on a fact: words its agent surfaces use, or a file it declares.
