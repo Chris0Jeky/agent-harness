@@ -10,7 +10,7 @@ The global law set lives in the claude-config repository, and it is the only cop
 section used to hold a dated verbatim mirror (ratified 2026-07-26, issue #92). The mirror drifted
 from global laws 2f/2g, and the drift misled a review (issue #358), so global law 8 pruned it.
 A `global law N` or `CLAUDE.md law N` pointer means law N of that canonical file.
-BLUEPRINT §0 uses the separate design-principle namespace `P1` through `P12`.
+BLUEPRINT §0 uses the separate design-principle namespace `P1` through `P17`.
 Operational references must name the namespace; there is no default meaning for a bare
 `law N`. Historical `BLUEPRINT law N` citations mean the correspondingly numbered `PN`.
 Review and termination remain canonical in global laws 2 and 11; P11 points there rather
@@ -896,13 +896,16 @@ deployed files outside the `~/.claude` checkout, is not yet measured.
 
 ### §9.2 Estate conformance audit
 
-`scripts/estate_conformance.py <repo> [--json] [--as-of D] [--stale-days N] [--reviewed-since D] [--no-git]`
+`scripts/estate_conformance.py <repo> [--json] [--as-of D] [--stale-days N] [--reviewed-since D] [--no-git]
+[--contract <laws.md> [--print-lock]]`
 is the instrument for an estate-wide governance sweep. It is stdlib-only, reads one checkout (files `git
 ls-files` lists as tracked or addable, else a tree walk), touches no network and writes nothing. JSON schema
 `estate-conformance/1`: `findings[]` of `{rule, severity, surface, path, line, excerpt, detail}`, most severe
 first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed, never passed silently) and
 `suppressed_prose_hits`, and `allowed[]` (findings a reviewed exception covers, each with its
-`allowed_by` reason and date). Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
+`allowed_by` reason and date), `relies_on` (the contract facts below) and `frozen`. A repository whose
+tier declaration says tier 0 or `status: frozen`/`tombstone` is out of every sweep: `frozen: true`, no
+findings. Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
 
 | Rule | Severity | Reports |
 |---|---|---|
@@ -916,6 +919,10 @@ first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed
 | `agents-missing` | low | no root `AGENTS.md` |
 | `human-todo-untracked` | low | an open item in the declared human-action file with no inbox reference (`decisions/<id>.json`, `decision:<id>`, the rendered Owner inbox section) and no dated expiry |
 | `allow-invalid` / `allow-unused` | medium / low | a `.agent-harness/conformance-allow.json` entry with no rule, path glob, reason or ISO `decided` date; an entry that matched no finding (remove it) |
+| `local-restriction` | medium | a local rule tighter than the estate default with no dated owner decision (BLUEPRINT P14): a `gated`/`human-only` authority, a `delegation.json` that disables or narrows Muse or the local runtime below the defaults of claude-config `tools/delegation_policy.py` (a dropped or web-closed mode, `commit`/`trust_workspace` off, a lower ceiling or effort; Grok is parked, so closing it restates the estate), or a merge aging floor above three minutes. A sentence of the declaration's `notes`, or the doc line, naming the owner and an ISO date excuses it |
+| `muse-rationale` | low | a living line that restricts Muse for Contributor/training mode (Muse is allowed like any provider; Ember, Wonder and Wonder Full have no Contributor mode; the Spark contributor is retired: owner 2026-12-18); a line stating that fact, or the wrapper's `--contributor-mode off` flag, is none |
+| `fallback-marker` / `fallback-mode` | medium / high | a `# fallback:` (or `//`) line in code or config that is not `# fallback: <id> <fail-closed\|fail-open-alarm> - <why>`; a `fail-open-alarm` marker whose id or reason names money, payments, billing, trading, merge, deploy, permissions, secrets, tokens or credentials, which fail closed (BLUEPRINT P15) |
+| `contract-lock-invalid` / `contract-drift` / `contract-lock-missing` | medium / medium / low | see the contract lock below |
 
 `merge: free` is the estate default and is never a finding: only `gated` and `human-only` tighten it.
 Exclusions are deliberate and visible. Archive, legacy, history, changelog, ledger, decision-record,
@@ -940,8 +947,39 @@ reviewed like any other, and an unused entry is reported so the file stays small
 (it would cover every line); omit it to cover the path. The allow file itself is never scanned. The tests plant one instance of every rule and one lawful counterpart, and a mutation
 table proves each rule and each exclusion bites (`tests/test_estate_conformance.py`).
 
-The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`;
-a roster change updates them together.
+The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`,
+and the delegation defaults follow `tools/delegation_policy.py`; a change there updates them together.
+
+**The contract lock** (`.agent-harness/contract.lock`, BLUEPRINT P13). It pins, by hash, only the facts of
+the estate laws that a repository relies on, so a contract change reaches only the repositories it touches:
+
+```json
+{"schema": "estate-contract-lock/1", "contract": "<sha256-12 of laws.md>", "locked": "2026-12-18",
+ "facts": {"law-2-review": "<sha256-16>", "law-10-merge": "<sha256-16>", "roster": "<sha256-16>"}}
+```
+
+- **Facts.** A fact is a block of the laws file, hashed over its whitespace-normalised text. Each block
+  runs from its opener to the next numbered law, heading or roster table: `law-1-ci`, `law-2-review`,
+  `law-5-human-todo`, `law-9-tier`, `law-10-merge`, `tier-ladder` and `roster` (the model table). Moving
+  or rewrapping text changes no hash; editing a law's words changes only that fact's hash.
+- **Relevant facts (`relies_on`).** These are the facts the repository's agent-surface docs use, plus the
+  facts its declarations imply:
+  - CI wording → `law-1-ci`;
+  - review or `@codex` → `law-2-review`;
+  - the verb merge or `estate_merge` → `law-10-merge`;
+  - a model or runtime name → `roster`;
+  - a tier declaration → `law-9-tier` and `tier-ladder`;
+  - a delegation declaration → `roster`;
+  - a human-action file → `law-5-human-todo`.
+- **Reading the lock.** Without `--contract` the lock is only validated (`contract-lock-invalid`). With
+  `--contract <laws.md>` the audit reports:
+  - `contract-drift` when a locked fact's hash changed, or when the repository relies on a fact the
+    lock does not pin;
+  - `contract-lock-missing` when the repository relies on facts and carries no lock.
+
+  `--print-lock` prints the lock the repository should carry and writes nothing. The weekly sync writes
+  it in a PR for a repository only when that printed lock's `facts` differ from the committed one. A new
+  `contract` hash alone, with no relied-on fact changed, opens nothing.
 
 ## §10 Gardener spec
 

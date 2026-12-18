@@ -188,7 +188,7 @@ Near-term source work that those files still name, and that the code has not clo
 
 | File | What it is |
 |---|---|
-| [`BLUEPRINT.md`](BLUEPRINT.md) | Tier ladder T0–T4, principles P1–P12, regions, Gardener, model routing |
+| [`BLUEPRINT.md`](BLUEPRINT.md) | Tier ladder T0–T4, principles P1–P17, regions, Gardener, model routing |
 | [`SPECS.md`](SPECS.md) | `tier.json` schema, budgets, hook wiring, deny-floor matrix, Stop hooks, model routing, harness CLI, Gardener, skill-forge, concurrency and review pipeline |
 | [`BOOK.md`](BOOK.md) | The rationale behind the policy and design choices |
 | [`FLOOR_LIMITATIONS.md`](FLOOR_LIMITATIONS.md) | Known limits of the argv tripwire |

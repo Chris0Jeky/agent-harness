@@ -19,9 +19,9 @@ half-worked. Nothing is speculative.
 
 ---
 
-## 0. Design principles P1-P12 (cross-cutting, all tiers)
+## 0. Design principles P1-P17 (cross-cutting, all tiers)
 
-`P1` through `P12` name this blueprint's design principles, not another global law set.
+`P1` through `P17` name this blueprint's design principles, not another global law set.
 Global laws are canonical in claude-config; [SPECS §1](./SPECS.md#1-global-laws--pointer-not-a-mirror)
 identifies their source. Use `P<N>` or `global law <N>` explicitly in operational text.
 Historical records using `BLUEPRINT law N` retain their original numbering as `PN`;
@@ -111,6 +111,50 @@ set remains: already-built gates, §3 stale-map stamps, the T3 docs-stamp/budget
 §7 vendor parity-diffs and SPECS §7 stop-hook states. The Gardener may propose retiring
 gates whose upkeep exceeds what they catch. Closeouts retain the finished / parked /
 rounds-used scoreboard described in §9; this is not a new review gate.
+
+### P13. Cite the estate, keep only your own rules
+
+A repository keeps only its own rules and points at the estate laws (claude-config
+`rules/laws.md`) for the rest (owner decision 2026-12-18). A local rule that restates or depends on
+an estate fact names its source, so a reader can tell a local choice from a copied one. The
+conformance audit ([SPECS §9.2](./SPECS.md#92-estate-conformance-audit)) flags restatements that
+contradict the source. The facts a repository relies on are pinned by hash in
+`.agent-harness/contract.lock`, so the weekly sync opens a PR only where a relied-on fact
+changed. Drift fixes are split by authority:
+- small models take the mechanical fixes on the low rung;
+- an Opus or Fable driver takes merge-route, review-rule and permission fixes, with the review pair.
+
+### P14. Tightening needs a dated owner decision
+
+A local restriction tighter than the estate default must carry a dated owner decision in the
+declaration's `notes`, or on the doc line itself. Examples: a `merge: gated` authority, a closed
+delegation mode, a lower ceiling, a longer aging floor. Without one, the audit reports
+`local-restriction` and a fix PR restores the default (owner decision 2026-12-18). Loosening
+stays where the estate rule names a declaration that may loosen it.
+
+### P15. Fallbacks declare their mode
+
+A fallback says what happens when its primary fails. The marker goes on the line above the code:
+`# fallback: <id> <fail-closed|fail-open-alarm> - <why>`.
+- Money, merge, deploy, permissions and secrets fail closed.
+- Everything else may fail open, but only with an alarm.
+
+The audit reports a malformed marker, and a fail-open marker on a fail-closed domain (owner
+decision 2026-12-18).
+
+### P16. Self-evolution with probation
+
+Agents promote memories, docs and skills on an evidenced lesson. A promotion is on probation
+until it is cited, and pruned if it is not (P3's decay twin). Hooks, gates and laws change only
+through a reviewed PR, and laws also need the owner. Agents may propose changes to laws, gates
+and more, but may not apply them on their own (owner decision 2026-12-18).
+
+### P17. Protected paths keep the pair
+
+A change to a protected path keeps the full review pair whatever its size (owner decision
+2026-12-18). Protected paths are tier declarations, delegation and settings files, the deny
+floor, gates and their scripts, laws, and merge authority. Global law 2g's size tiers and proof
+route never shrink it.
 
 ---
 
