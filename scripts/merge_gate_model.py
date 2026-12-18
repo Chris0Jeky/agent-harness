@@ -940,7 +940,9 @@ def main(argv=None):
     trc.add_argument("--seed", type=int, default=0)
     trc.add_argument("--authority", choices=AUTHORITIES)
     trc.add_argument("--size", choices=SIZES)
-    lad = sub.add_parser("ladder", help="check law 4's impact ladder against the law")
+    lad = sub.add_parser(
+        "ladder", help="check global law 4's impact ladder against the law"
+    )
     lad.add_argument(
         "--mutant", action="append", choices=sorted(LADDER_MUTANTS), default=[]
     )

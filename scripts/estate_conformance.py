@@ -428,7 +428,7 @@ PROHIBITION = re.compile(
 COMMENT_LINE = re.compile(r"^\s*(?:#|//)")
 # Law 3g's own no-review tier is lawful wording, not a contradiction (2g before 2026-12-18).
 SIZE_TIER = re.compile(
-    r"\b15\b|size tier|no-review tier|\b[23]g\b|proof route|oracle", re.IGNORECASE
+    r"\b15\b|size tier|no-review tier|(?-i:\b[23]g\b)|proof route|oracle", re.IGNORECASE
 )
 REVIEW_RULES = (
     (
