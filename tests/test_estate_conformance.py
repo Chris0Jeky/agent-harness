@@ -44,6 +44,23 @@ DRIFTED = {
     ".codex/config.toml": 'model = "gpt-6.1-sol"\n',
     "scripts/ship.sh": "#!/bin/sh\ngh api -X PUT repos/o/r/pulls/$PR/merge -f merge_method=merge\n",
     "src/app/settings.json": '{\n  "model": "gpt-5.6-luna"\n}\n',
+    "docs/agentic/MODELS.md": (
+        "Design work goes to Fable 5.1.\n"
+        "Hard bugs go to Opus 5.4.\n"
+        "Reviews use claude-sonnet-4-6.\n"
+        "Volume goes to the Spark contributor.\n"
+        "The developer is gpt-6.2-astra.\n"
+        "Review until no findings.\n"
+        "No exceptions.\n"
+        "Wait for Codex before merging.\n"
+    ),
+    "scripts/land.sh": (
+        "#!/bin/sh\n"
+        "estate_merge.py 42 || gh pr merge 42\n"
+        "gh api -X PUT repos/o/r/pulls/${PR}/merge\n"
+    ),
+    ".muse/agents.json": '{"agents": {"scout": {"model":"haiku"}}}\n',
+    ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
     "HUMAN_TODO.md": (
         "# HUMAN_TODO\n\n## Open\n\n"
         "- [ ] **H-1** Rotate the deploy key.\n  - It blocks the release.\n"
@@ -76,11 +93,24 @@ EXPECTED_DRIFTED = {
     ),  # a product setting: classified by a human
     ("tier-stale", ".agent-harness/tier.json", 0, "low"),
     ("human-todo-untracked", "HUMAN_TODO.md", 5, "low"),
+    ("banned-model", "docs/agentic/MODELS.md", 1, "high"),
+    ("retired-model", "docs/agentic/MODELS.md", 2, "medium"),
+    ("retired-model", "docs/agentic/MODELS.md", 3, "medium"),
+    ("retired-model", "docs/agentic/MODELS.md", 4, "medium"),
+    ("banned-model", "docs/agentic/MODELS.md", 5, "high"),  # its full stop ends the id
+    ("review-rule", "docs/agentic/MODELS.md", 6, "medium"),  # "no findings" is the rule
+    ("review-rule", "docs/agentic/MODELS.md", 8, "medium"),  # a closed sentence above
+    # Naming the tool excuses nothing else on the line.
+    ("merge-route", "scripts/land.sh", 2, "high"),
+    ("merge-route", "scripts/land.sh", 3, "high"),
+    ("banned-model", ".muse/agents.json", 1, "high"),  # compact JSON
+    ("banned-model", ".claude/agents/bom.md", 3, "high"),  # frontmatter behind a BOM
 }
 
 # Lawful text that must yield no finding: the contract describing itself, history, tests, `merge: free`.
 CLEAN = {
-    ".agent-harness/tier.json": json.dumps(
+    ".agent-harness/tier.json": "\ufeff"  # a byte-order mark is still JSON
+    + json.dumps(
         {
             "tier": 3,
             "authority": {"push": "free", "merge": "free"},
@@ -111,6 +141,10 @@ CLEAN = {
     "src/README.md": "Squash merges collapse a batch of commits, so the analyser reads merge parents.\n",
     ".claude/agents/scout.md": "---\nname: scout\nmodel: claude-opus-5-5\n---\nStarted by claude-fable-coordinator.\n",
     "docs/HUMAN.md": "# Human\n\n- [ ] Answer `decision:hq-runner` in the cockpit.\n- [x] Old item.\n",
+    "docs/agentic/CURRENT.md": (
+        "The lens is gpt-6.3-astra.\nDesign goes to claude-fable-5-2.\nOpus 5.5 drives.\n"
+    ),
+    "scripts/commit.sh": '#!/bin/sh\ngit commit -m "sonnet cleanup"\ncodex exec -m gpt-6.3-astra\n',
 }
 
 
@@ -178,20 +212,31 @@ class ConformanceFixtureTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(self.run_audit(self.clean)["findings"], [], value)
-        (self.clean / ".agent-harness/tier.json").write_text(
-            json.dumps(
-                {
-                    "tier": 1,
-                    "authority": {"merge": "yolo"},
-                    "last_reviewed": "2026-12-10",
-                }
-            ),
-            encoding="utf-8",
+        # Unhashable values must not crash the audit.
+        for value in ("yolo", [], {"x": 1}):
+            (self.clean / ".agent-harness/tier.json").write_text(
+                json.dumps(
+                    {
+                        "tier": 1,
+                        "authority": {"merge": value},
+                        "last_reviewed": "2026-12-10",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                {f["rule"] for f in self.run_audit(self.clean)["findings"]},
+                {"tier-invalid"},
+                value,
+            )
+
+    def test_an_oversized_file_is_reported_not_silently_passed(self):
+        (self.clean / "docs/BIG.md").write_text(
+            "x" * (conformance.MAX_BYTES + 1), encoding="utf-8"
         )
-        self.assertEqual(
-            {f["rule"] for f in self.run_audit(self.clean)["findings"]},
-            {"tier-invalid"},
-        )
+        report = self.run_audit(self.clean)
+        self.assertEqual(report["files_skipped_large"], ["docs/BIG.md"])
+        self.assertIn("NOT SCANNED", conformance.summary(report))
 
     def test_the_declared_human_action_file_is_the_one_read(self):
         root = make_repo(self.empty.parent / "declared", DECLARED)
@@ -289,7 +334,60 @@ MUTANTS = {
         lambda m: m.BANNED_MODELS[:2]
         + (("Fable", re.compile(r"claude-fable-(?!5-2\b)[\w-]+")),),
     ),
+    "banned: Fable dropped": ("BANNED_MODELS", lambda m: m.BANNED_MODELS[:2]),
+    "banned: Astra narrowed to 6.0-6.1": (
+        "BANNED_MODELS",
+        lambda m: (
+            (
+                "Codex",
+                re.compile(
+                    r"(?<![\w.])gpt-(?:6(?:\.[01])?-astra|6(?:\.[01])?-sol)(?!\w|\.\w)"
+                ),
+            ),
+        )
+        + m.BANNED_MODELS[1:],
+    ),
+    "banned: a full stop read as part of the id": (
+        "BANNED_MODELS",
+        lambda m: (
+            (
+                "Codex",
+                re.compile(
+                    m.SUPERSEDED_CODEX.pattern.replace(r"(?!\w|\.\w)", r"(?![\w.])"),
+                    re.IGNORECASE,
+                ),
+            ),
+        )
+        + m.BANNED_MODELS[1:],
+    ),
     "retired: table emptied": ("RETIRED_MODELS", lambda m: ()),
+    "retired: Sonnet dropped": (
+        "RETIRED_MODELS",
+        lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Sonnet")),
+    ),
+    "retired: Opus dropped": (
+        "RETIRED_MODELS",
+        lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Opus")),
+    ),
+    "retired: Spark dropped": (
+        "RETIRED_MODELS",
+        lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Spark")),
+    ),
+    "pins: -m read as a model flag outside Codex": (
+        "CODEX_LINE",
+        lambda m: re.compile(""),
+    ),
+    "pins: compact JSON unread": (
+        "STRUCTURED_PIN",
+        lambda m: re.compile(r"^\s*" + m.STRUCTURED_PIN.pattern, re.IGNORECASE),
+    ),
+    "read: byte-order mark kept": ("read_text", lambda m: _bom_blind(m.read_text)),
+    "merge: naming the tool excuses the whole line": (
+        "ESTATE_MERGE_GLOSS",
+        lambda m: re.compile(r"estate_merge.*"),
+    ),
+    "prose: clauses ignored": ("CLAUSE_END", lambda m: NEVER),
+    "prose: a hit excuses itself": ("Audit._clause", None),
     "merge: squash prose read in product docs": ("PROSE_ONLY_ROUTES", lambda m: ()),
     "pins: structured pins unread": ("STRUCTURED_PIN", lambda m: NEVER),
     "pins: aliases allowed": ("ALIAS_PINS", lambda m: {}),
@@ -374,6 +472,8 @@ class ConformanceMutationTests(unittest.TestCase):
                 "_merge_routes",
                 _unexempt(conformance.Audit._merge_routes),
             )
+        if name == "Audit._clause":
+            return mock.patch.object(conformance.Audit, "_clause", _whole_line)
         if name == "Audit.run":
             return mock.patch.object(
                 conformance.Audit, "run", _ignore_declared_todo(conformance.Audit.run)
@@ -411,6 +511,20 @@ def _ignore_declared_todo(original):
         return original(self, files)
 
     return run
+
+
+def _whole_line(self, line, start, end, wrapped):
+    return f"{self.context} {line}"
+
+
+def _bom_blind(original):
+    def read_text(path):
+        text = original(path)
+        if text is not None and path.read_bytes().startswith(b"\xef\xbb\xbf"):
+            return "\ufeff" + text
+        return text
+
+    return read_text
 
 
 if __name__ == "__main__":

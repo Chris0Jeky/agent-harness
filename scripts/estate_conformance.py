@@ -148,7 +148,7 @@ HISTORY_NAMES = (
 # A human-action file is a dated log of items; its own rule (human-todo-untracked) reads it.
 LOG_NAMES = frozenset({"human_todo.md"})
 TEST_SEGMENTS = frozenset(
-    {"tests", "test", "__tests__", "spec", "specs", "fixtures", "fixture", "testdata"}
+    {"tests", "test", "__tests__", "fixtures", "fixture", "testdata"}
 )
 TEST_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "conftest.py")
 # Files that implement the merge route itself, or this audit's own pattern tables.
@@ -187,6 +187,8 @@ AGENT_SURFACE_DIRS = frozenset(
         "agentic",
     }
 )
+# Instruction files with no suffix.
+DOC_NAMES = frozenset({".cursorrules", ".windsurfrules", ".clinerules"})
 ISO_DATE = re.compile(r"\b20\d\d-[01]\d-[0-3]\d\b")
 # Prose that describes a ban, a retirement or a prohibition is the contract, not drift.
 NEGATION = re.compile(
@@ -199,7 +201,7 @@ NEGATION = re.compile(
 # -- model tables -------------------------------------------------------------------------------
 # Kept in step with claude-config tests/check-agent-models.ps1 and the roster in rules/laws.md.
 SUPERSEDED_CODEX = re.compile(
-    r"(?<![\w.])gpt-(?:(?:[1-5](?:\.\d+)*|6(?:\.[0-2](?:\.\d+)*)?)-astra|6(?:\.[01](?:\.\d+)*)?-sol)(?![\w.])",
+    r"(?<![\w.])gpt-(?:(?:[1-5](?:\.\d+)*|6(?:\.[0-2](?:\.\d+)*)?)-astra|6(?:\.[01](?:\.\d+)*)?-sol)(?!\w|\.\w)",
     re.IGNORECASE,
 )
 BANNED_MODELS = (
@@ -207,14 +209,14 @@ BANNED_MODELS = (
     (
         "Haiku 4.x or older",
         re.compile(
-            r"(?<![\w.])(?:claude-haiku-[0-4](?:[-.]\w+)*|claude-3(?:[-.]\d+)?-haiku[\w.-]*)|\bHaiku\s+[0-4](?:\.\w+)?\b",
+            r"(?<![\w.])(?:claude-haiku-[0-4](?:[-.]\w+)*|claude-3(?:[-.]\d+)?-haiku[\w.-]*)|\bHaiku\s+[0-4](?:\.\w+)?\b(?!\s+(?:of|out of)\b|/)",
             re.IGNORECASE,
         ),
     ),
     (
         "Fable other than 5.2",
         re.compile(
-            r"(?<![\w.])claude-fable-(?!5-2(?![\w.\[-]))\d[\w.\[\]-]*|\bFable\s+(?:[0-4](?:\.\d+)?|5\.[013-9])\b",
+            r"(?<![\w.])claude-fable-(?!5-2(?![\w\[-]|\.\w))\d[\w.\[\]-]*|\bFable\s+(?:[0-4](?:\.\d+)?|5\.[013-9])\b",
             re.IGNORECASE,
         ),
     ),
@@ -230,7 +232,7 @@ RETIRED_MODELS = (
     (
         "Opus before 5.5",
         re.compile(
-            r"(?<![\w.])claude-opus-(?:[0-4](?:[-.]\w+)*|5(?:-[0-4])?(?![\w.-]))|\bOpus\s+(?:[0-4](?:\.\d+)?|5(?:\.[0-4])?)\b(?!\.\d)",
+            r"(?<![\w.])claude-opus-(?:[0-4](?:[-.]\w+)*|5(?:-[0-4])?(?!\w|[.-]\w))|\bOpus\s+(?:[0-4](?:\.\d+)?|5(?:\.[0-4])?)\b(?!\.\d)",
             re.IGNORECASE,
         ),
     ),
@@ -256,13 +258,24 @@ ALIAS_PINS = {
     "sonnet": "retired-model",
     "luna": "retired-model",
 }
+# Any key naming a model (model, model_id, reviewModel, CODEX_MODEL, OPENAI_MODEL=...), anywhere on the
+# line, so compact JSON and shell assignments are read too.
 STRUCTURED_PIN = re.compile(
-    r"""^\s*(?:["']?(?:model|default_model|defaultModel|review_model|reviewer_model|worker_model)["']?)\s*[:=]\s*"""
-    r"""["']?([^"'\s,#}]+)""",
+    r"""(?<![\w-])["']?[\w-]*model[\w-]*["']?\s*[:=]\s*["']?([^"'\s,#}\]]+)""",
     re.IGNORECASE,
 )
 FLAG_PIN = re.compile(
-    r"""(?<![\w-])(?:--model|-m)["']?(?:\s*,\s*|\s+|=)["']?([\w.\[\]:/-]+)"""
+    r"""(?<![\w-])--model["']?(?:\s*,\s*|\s+|=)["']?([\w.\[\]:/-]+)"""
+)
+# `-m` is Codex's model flag but git's message flag: read it only on a line that runs Codex.
+SHORT_FLAG_PIN = re.compile(r"""(?<![\w-])-m["']?(?:\s*,\s*|\s+)["']?([\w.\[\]:/-]+)""")
+CODEX_LINE = re.compile(r"\bcodex", re.IGNORECASE)
+# The end of a clause: negation and dates bind only inside the clause that holds the hit.
+CLAUSE_END = re.compile(r"[.!?;](?=\s|$)")
+# The merge tool's own gloss, "estate_merge.py (it runs `gh pr merge ...`)", names the tool, not a route.
+ESTATE_MERGE_GLOSS = re.compile(
+    r"estate_merge[\w.]*`?\s*(?:\([^)]*\)|,?\s*(?:which|that|it)\s+(?:runs|wraps|calls|invokes|uses)\b[^.;()\n]*)",
+    re.IGNORECASE,
 )
 
 # -- merge and review tables --------------------------------------------------------------------
@@ -270,7 +283,9 @@ MERGE_ROUTES = (
     ("gh pr merge", re.compile(r"\bgh\s+pr\s+merge\b", re.IGNORECASE)),
     (
         "REST merge endpoint",
-        re.compile(r"\bpulls/(?:\{?\w+\}?|\$\w+|\d+)/merge\b", re.IGNORECASE),
+        re.compile(
+            r"\bpulls/(?:\$?\{\w+\}|\$\w+|<\w+>|:\w+|\w+)/merge\b", re.IGNORECASE
+        ),
     ),
     (
         "squash merge",
@@ -388,7 +403,7 @@ def surface_of(rel: str) -> str:
 
 def kind_of(rel: str) -> str | None:
     name = _parts(rel)[-1] if _parts(rel) else ""
-    if name.endswith(DOC_SUFFIXES):
+    if name.endswith(DOC_SUFFIXES) or name in DOC_NAMES:
         return "doc"
     if name.endswith(CONFIG_SUFFIXES) or name in ("dockerfile", "makefile"):
         return "config"
@@ -434,6 +449,13 @@ def list_files(root: Path, use_git: bool = True) -> list[str]:
     return sorted(found)
 
 
+def too_large(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > MAX_BYTES
+    except OSError:
+        return False
+
+
 def read_text(path: Path) -> str | None:
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
@@ -441,9 +463,11 @@ def read_text(path: Path) -> str | None:
         raw = path.read_bytes()
     except OSError:
         return None
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):  # UTF-16 with its byte-order mark
+        return raw.decode("utf-16", "replace")
     if b"\0" in raw[:8192]:
         return None
-    return raw.decode("utf-8", "replace")
+    return raw.decode("utf-8-sig", "replace")
 
 
 class Audit:
@@ -459,6 +483,7 @@ class Audit:
         self.human_todo_path = "HUMAN_TODO.md"
         self.context = ""
         self.scanned = 0
+        self.skipped_large: list[str] = []
 
     def add(self, rule, rel, line, excerpt, detail):
         surface = surface_of(rel)
@@ -491,7 +516,7 @@ class Audit:
         owns_route = name in ROUTE_OWNERS
         previous = ""
         for number, line in enumerate(text.splitlines(), 1):
-            structured = number <= frontmatter_end or kind == "config"
+            structured = number <= frontmatter_end or kind in ("config", "script")
             # A wrapped sentence carries its date or its "never" on the line before.
             self.context = (
                 previous if previous.strip() and not NEW_BLOCK.match(line) else ""
@@ -513,15 +538,36 @@ class Audit:
                 return number
         return 0
 
-    def _prose_suppressed(
-        self, line: str, count: bool = True, dated: bool = True
+    def _clause(self, line: str, start: int, end: int, wrapped: bool) -> str:
+        """The clause holding line[start:end], the hit blanked so it never excuses itself.
+
+        In a doc, a clause that opens the line carries the tail of a sentence wrapped from the line
+        before it."""
+        begin = 0
+        for found in CLAUSE_END.finditer(line):
+            if found.end() > start:
+                break
+            begin = found.end()
+        after = CLAUSE_END.search(line, end)
+        clause = f"{line[begin:start]} {line[end:after.end() if after else len(line)]}"
+        if wrapped and begin == 0 and self.context:
+            previous = self.context.rstrip()
+            cut = 0
+            for found in CLAUSE_END.finditer(previous):
+                cut = found.end()
+            clause = f"{previous[cut:]} {clause}"
+        return clause
+
+    def _suppressed(
+        self, line, start, end, kind, count: bool = True, dated: bool = True
     ) -> bool:
-        """Prose that records history (a dated line: model ids only) or describes the rule itself."""
-        line = f"{self.context} {line}"  # with the wrapped sentence's previous line, if any
+        """A hit on a dated line (a record: model ids only) or in a clause that states the rule."""
+        clause = self._clause(line, start, end, wrapped=kind == "doc")
+        whole = f"{self.context} {line}" if kind == "doc" else line
         reason = (
             "dated"
-            if dated and ISO_DATE.search(line)
-            else "negated" if NEGATION.search(line) else None
+            if dated and ISO_DATE.search(whole)
+            else "negated" if NEGATION.search(clause) else None
         )
         if reason and count:
             self.suppressed[reason] += 1
@@ -529,14 +575,21 @@ class Audit:
 
     def _models(self, rel, number, line, kind, structured):
         pins = []
-        match = STRUCTURED_PIN.match(line) if structured else None
-        if match:
-            pins.append(match.group(1))
-        if kind != "doc" or not self._prose_suppressed(line, count=False):
-            pins.extend(
-                FLAG_PIN.findall(line)
-            )  # a flag in prose that records a removal is history
-        for value in pins:  # a structured pin is never excused by wording
+        if structured and not (
+            kind == "script" and line.lstrip().startswith(("#", "//", "::", "rem "))
+        ):
+            # A structured pin is never excused by wording.
+            pins.extend(found.group(1) for found in STRUCTURED_PIN.finditer(line))
+        flags = list(FLAG_PIN.finditer(line))
+        if CODEX_LINE.search(line):
+            flags.extend(SHORT_FLAG_PIN.finditer(line))
+        for found in flags:
+            # A flag in prose that records a removal is history.
+            if kind != "doc" or not self._suppressed(
+                line, *found.span(), kind, count=False
+            ):
+                pins.append(found.group(1))
+        for value in pins:
             alias = ALIAS_PINS.get(value.strip().lower())
             if alias:
                 self.add(alias, rel, number, line, f"bare '{value}' alias pinned")
@@ -549,30 +602,21 @@ class Audit:
                     if pattern.search(value):
                         self.add(rule, rel, number, line, f"{label} pinned: {value}")
                         return
-        hits = [
-            (rule, label, found.group(0))
-            for rule, table in (
-                ("banned-model", BANNED_MODELS),
-                ("retired-model", RETIRED_MODELS),
-            )
-            for label, pattern in table
-            for found in [pattern.search(line)]
-            if found
-        ]
-        if not hits:
-            return
-        if self._prose_suppressed(
-            line
-        ):  # a structured pin returned above; this is prose
-            return
-        rule, label, text = hits[0]
-        self.add(rule, rel, number, line, f"{label}: {text}")
+        for rule, table in (
+            ("banned-model", BANNED_MODELS),
+            ("retired-model", RETIRED_MODELS),
+        ):
+            for label, pattern in table:
+                for found in pattern.finditer(line):
+                    if not self._suppressed(line, *found.span(), kind):
+                        self.add(rule, rel, number, line, f"{label}: {found.group(0)}")
+                        return
 
-    def _merge_routes(self, rel, number, line, kind):
-        if "estate_merge" in line:
-            return
+    def _merge_routes(self, rel, number, original, kind):
+        line = ESTATE_MERGE_GLOSS.sub("estate_merge", original)
         for label, pattern in MERGE_ROUTES:
-            if not pattern.search(line):
+            found = pattern.search(line)
+            if not found:
                 continue
             if pattern in PROSE_ONLY_ROUTES and (
                 kind != "doc" or surface_of(rel) != "agent"
@@ -582,25 +626,26 @@ class Audit:
                 not MERGE_CONTEXT.search(line) or SIZE_TIER.search(line)
             ):
                 continue
-            rest = pattern.sub(
-                " ", line
-            )  # "no review" must not excuse itself as a negation
-            if kind == "doc" and self._prose_suppressed(
-                rest, dated=False
-            ):  # a dated instruction still binds
-                return
-            if kind != "doc" and NEGATION.search(rest) and label != "gh pr merge":
-                return
+            if kind == "doc":
+                if self._suppressed(line, *found.span(), kind, dated=False):
+                    continue  # a dated instruction still binds
+            elif label != "gh pr merge" and self._suppressed(
+                line, *found.span(), kind, count=False, dated=False
+            ):
+                continue
             self.add(
-                "merge-route", rel, number, line, f"{label} instead of estate_merge.py"
+                "merge-route",
+                rel,
+                number,
+                original,
+                f"{label} instead of estate_merge.py",
             )
             return
 
     def _review_rules(self, rel, number, line):
         for label, pattern in REVIEW_RULES:
-            if pattern.search(line):
-                if self._prose_suppressed(line, dated=False):
-                    return
+            found = pattern.search(line)
+            if found and not self._suppressed(line, *found.span(), "doc", dated=False):
                 self.add("review-rule", rel, number, line, label)
                 return
 
@@ -642,7 +687,9 @@ class Audit:
                 for key in ("push", "merge"):
                     value = authority.get(key)
                     # `free` is the estate default; only gated/human-only tighten it. Never drift.
-                    if value is not None and value not in AUTHORITY_VALUES:
+                    if value is not None and (
+                        not isinstance(value, str) or value not in AUTHORITY_VALUES
+                    ):
                         self.add(
                             "tier-invalid",
                             rel,
@@ -755,6 +802,9 @@ class Audit:
                 or _parts(rel)[-1] == SELF_NAME
             ):
                 continue
+            if too_large(self.root / rel):
+                self.skipped_large.append(rel)  # reported, never silently passed
+                continue
             text = read_text(self.root / rel)
             if text is None:
                 continue
@@ -796,6 +846,7 @@ def audit(
         "stale_days": stale_days,
         "reviewed_since": reviewed_since.isoformat() if reviewed_since else None,
         "files_scanned": run.scanned,
+        "files_skipped_large": run.skipped_large,
         "ok": not findings,
         "counts": dict(sorted(counts.items())),
         "suppressed_prose_hits": run.suppressed,
@@ -817,6 +868,11 @@ def summary(report: dict, limit: int = 25) -> str:
         f"{report['suppressed_prose_hits']['dated']}, as describing a ban "
         f"{report['suppressed_prose_hits']['negated']}",
     ]
+    if report["files_skipped_large"]:
+        lines.append(
+            f"  NOT SCANNED (over {MAX_BYTES} bytes): "
+            + ", ".join(report["files_skipped_large"])
+        )
     for finding in report["findings"][:limit]:
         where = finding["path"] + (f":{finding['line']}" if finding["line"] else "")
         lines.append(
@@ -861,6 +917,9 @@ def main(argv=None) -> int:
         )
     except AuditError as exc:
         print(f"conformance: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # an audit that crashed proved nothing: never exit 0 or 1
+        print(f"conformance: internal error: {exc!r}", file=sys.stderr)
         return 2
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(
