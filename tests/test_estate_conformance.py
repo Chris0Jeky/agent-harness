@@ -306,7 +306,7 @@ CLEAN = {
     "docs/archive/OLD_ROUTING.md": "Pin `gpt-6.1-sol` for the developer.\n",
     "docs/ROUTING_HISTORY.md": "We used Sonnet 5.5 for review.\n",
     "docs/notes.md": "2026-10-01: reviews ran on Sonnet 5.5.\n",
-    # Luna is not retired until the owner rules (agent-hq luna-retire-or-keep-20261218)
+    # Luna is retired (owner 2026-12-18) but unreported until claude-config names its successor pool
     ".codex/agents/spark-fallback.toml": 'model = "gpt-5.6-luna"\n',
     "docs/agentic/LUNA.md": "Luna medium takes qualifying Spark work when Spark is unavailable.\n",
     "tests/test_models.py": 'BANNED = "gpt-6.1-sol"\n',
@@ -846,170 +846,11 @@ MUTANTS = {
 }
 
 
-LAWS = (
-    "# Global laws\n\n## Laws\n\n"
-    "1. **Proof before claims.** Run the thing that proves it.\n"
-    "2. **Never merge with failing CI.** Investigate every failure.\n"
-    "   Billing refusals are absent CI.\n"
-    "3. **One real review.** Heads age three minutes.\n"
-    "4. **Merge through `estate_merge.py`.** Each model has its rung.\n"
-    "5. **Authority is declared.** T0 tombstone - T4 live wire.\n"
-    "7. **The owner.** Surface the human-action file.\n"
-    "8. **Every loop ends.** Park at about twice the budget.\n"
-    "9. **Right model.**\n   - Opus 5.5 drives.\n"
-    "10. **GitHub hygiene.** Oldest first.\n\n"
-    "## Machine\n\nRead MACHINE.md.\n"
-)
-
-
-class ContractLockTests(unittest.TestCase):
-    """The lock pins only the facts a repository relies on (owner decision 2026-12-18)."""
-
+class FrozenRepositoryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-
-    def audit(self, repo, laws=LAWS):
-        return conformance.audit(repo, as_of=AS_OF, use_git=False, contract_text=laws)
-
-    def rules(self, report, prefix="contract"):
-        return {
-            (f["rule"], f["excerpt"])
-            for f in report["findings"]
-            if f["rule"].startswith(prefix)
-        }
-
-    def test_facts_are_blocks_and_ignore_whitespace(self):
-        facts = conformance.contract_facts(LAWS)
-        self.assertEqual(
-            set(facts),
-            {
-                "law-2-ci",
-                "law-3-review",
-                "law-4-merge",
-                "law-5-tier",
-                "law-7-human-todo",
-                "law-9-roster",
-            },
-        )
-        moved = conformance.contract_facts(
-            LAWS.replace("One real review", "One  real\n review")
-        )
-        self.assertEqual(moved, facts)
-        edited = conformance.contract_facts(
-            LAWS.replace("three minutes", "five minutes")
-        )
-        self.assertEqual({k for k in facts if facts[k] != edited[k]}, {"law-3-review"})
-        roster = conformance.contract_facts(
-            LAWS.replace("Opus 5.5 drives", "Opus 5.5 rests")
-        )
-        self.assertEqual({k for k in facts if facts[k] != roster[k]}, {"law-9-roster"})
-        # law 2 ends where law 3 opens: its continuation line belongs to it
-        tail = conformance.contract_facts(LAWS.replace("absent CI", "missing CI"))
-        self.assertEqual({k for k in facts if facts[k] != tail[k]}, {"law-2-ci"})
-
-    def test_a_stale_laws_file_lends_no_fact_another_laws_text(self):
-        old = (
-            "1. **Never merge with failing CI.** Investigate.\n"
-            "2. **Review every PR.** Heads age three minutes.\n"
-            "5. **Surface human actions.** Name the file.\n"
-            "9. **Know the tier.** T0 tombstone - T4 live wire.\n"
-            "10. **Merge tested work.** Each model has its rung.\n"
-        )
-        self.assertEqual(conformance.contract_facts(old), {})
-
-    def test_lock_round_trip_and_drift(self):
-        repo = make_repo(self.root / "r", CLEAN)
-        first = self.audit(repo)
-        relies = set(first["relies_on"])
-        self.assertTrue(
-            {"law-3-review", "law-4-merge", "law-5-tier", "law-9-roster"} <= relies
-        )
-        self.assertEqual({r for r, _ in self.rules(first)}, {"contract-lock-missing"})
-        lock = conformance.make_lock(LAWS, relies, AS_OF)
-        self.assertEqual(
-            set(lock["facts"]), relies & set(conformance.contract_facts(LAWS))
-        )
-        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
-        self.assertEqual(self.rules(self.audit(repo)), set())
-        # a fact the repo does not rely on changing opens nothing
-        self.assertEqual(
-            self.rules(self.audit(repo, LAWS.replace("Every loop", "Each loop"))),
-            set(),
-        )
-        drift = self.rules(
-            self.audit(repo, LAWS.replace("three minutes", "five minutes"))
-        )
-        self.assertEqual(drift, {("contract-drift", "changed: law-3-review")})
-        # a fact the repo newly relies on but the lock does not pin
-        lock["facts"].pop("law-9-roster")
-        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
-        self.assertEqual(
-            self.rules(self.audit(repo)),
-            {("contract-drift", "relied on, not locked: law-9-roster")},
-        )
-        # a fact the contract no longer has cannot be locked, so it is never drift
-        renamed = LAWS.replace("5. **Authority", "- **Authority")
-        lock = conformance.make_lock(renamed, relies, AS_OF)
-        (repo / conformance.LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
-        self.assertEqual(self.rules(self.audit(repo, renamed)), set())
-        # without a contract the lock is only validated
-        plain = conformance.audit(repo, as_of=AS_OF, use_git=False)
-        self.assertEqual(self.rules(plain), set())
-
-    def test_invalid_lock_and_cli(self):
-        repo = make_repo(self.root / "r", CLEAN)
-        good = conformance.make_lock(LAWS, {"law-9-roster"}, AS_OF)
-        for text in (
-            json.dumps({**good, "contract": []}),
-            json.dumps({**good, "locked": {}}),
-            "{",
-            json.dumps({"schema": "x", "facts": {}}),
-            json.dumps(
-                {"schema": conformance.LOCK_SCHEMA, "facts": {"law-9-roster": 1}}
-            ),
-        ):
-            (repo / conformance.LOCK_FILE).write_text(text, encoding="utf-8")
-            self.assertEqual(
-                {r for r, _ in self.rules(self.audit(repo))},
-                {"contract-lock-invalid"},
-                text,
-            )
-        laws = self.root / "laws.md"
-        laws.write_text(LAWS, encoding="utf-8")
-        (repo / conformance.LOCK_FILE).unlink()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = conformance.main(
-                [
-                    str(repo),
-                    "--contract",
-                    str(laws),
-                    "--print-lock",
-                    "--as-of",
-                    AS_OF.isoformat(),
-                    "--no-git",
-                ]
-            )
-        self.assertEqual(code, 0)
-        printed = json.loads(out.getvalue())
-        self.assertEqual(printed["schema"], conformance.LOCK_SCHEMA)
-        self.assertEqual(printed["locked"], AS_OF.isoformat())
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
-            io.StringIO()
-        ):
-            self.assertEqual(
-                conformance.main([str(repo), "--print-lock", "--no-git"]), 2
-            )
-            readme = self.root / "README.md"
-            readme.write_text("# Not the laws\n", encoding="utf-8")
-            self.assertEqual(
-                conformance.main(
-                    [str(repo), "--contract", str(readme), "--print-lock"]
-                ),
-                2,
-            )
 
     def test_frozen_repositories_are_out_of_the_sweep(self):
         # a live declaration beside a stale frozen one binds (law 5: the strictest wins)

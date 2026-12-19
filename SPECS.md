@@ -900,21 +900,20 @@ deployed files outside the `~/.claude` checkout, is not yet measured.
 
 ### §9.2 Estate conformance audit
 
-`scripts/estate_conformance.py <repo> [--json] [--as-of D] [--stale-days N] [--reviewed-since D] [--no-git]
-[--contract <laws.md> [--print-lock]]`
+`scripts/estate_conformance.py <repo> [--json] [--as-of D] [--stale-days N] [--reviewed-since D] [--no-git]`
 is the instrument for an estate-wide governance sweep. It is stdlib-only, reads one checkout (files `git
 ls-files` lists as tracked or addable, else a tree walk), touches no network and writes nothing. JSON schema
 `estate-conformance/1`: `findings[]` of `{rule, severity, surface, path, line, excerpt, detail}`, most severe
 first, plus `counts`, `files_scanned`, `files_skipped_large` (over 1 MiB: listed, never passed silently) and
 `suppressed_prose_hits`, and `allowed[]` (findings a reviewed exception covers, each with its
-`allowed_by` reason and date), `relies_on` (the contract facts below) and `frozen`. A repository whose
+`allowed_by` reason and date) and `frozen`. A repository whose
 tier declaration says tier 0 or `status: frozen`/`tombstone` is out of every sweep: `frozen: true`, no
 findings. Exit 0 clean, 1 findings, 2 not auditable (including an internal error).
 
 | Rule | Severity | Reports |
 |---|---|---|
 | `banned-model` | high | superseded Codex ids (Sol before 6.2, Astra before 6.3), Haiku 4.x, any Fable but 5.2, a bare `fable`/`haiku` alias pin |
-| `retired-model` | medium | Sonnet, Opus before 5.5, the Spark contributor (Luna is not retired: no dated owner decision; agent-hq `luna-retire-or-keep-20261218` is open) |
+| `retired-model` | medium | Sonnet, Opus before 5.5, the Spark contributor (GPT-5.6 Luna, retired by the owner on 2026-12-18, is not reported until claude-config's routing docs name its successor pool) |
 | `merge-route` | high (low in a product doc) | a merge route other than `estate_merge`: `gh pr merge`, the REST merge endpoint (Actions expressions included), squash merging, merging with no review; naming `estate_merge` excuses only the tool's own gloss (`estate_merge.py (it runs gh pr merge ...)`), never the rest of the line; a merge or review instruction's clause also ends at a comma, so a negated condition ("if checks are not green, run ...") never excuses it. Not routes: data files (JSON, YAML, TOML ...) outside agent surfaces, except a task runner's or CI's config (`package.json`, Taskfile, `.gitlab-ci.yml`, `.circleci/` ...), which runs its strings; a route inside a permission rule (`Bash(gh pr merge:*)`); a guard on a merge whose object is a list of backticked commands ("before every `gh pr merge`, check ..."); and in code a route inside a string literal that a deny list's key or a prohibition opens (`BLOCKED = ["gh pr merge"]`, `"never run gh pr merge"`), or a code comment line that forbids it (`# never call gh pr merge here`). A command is never excused by surrounding words (`test -z "$BLOCKERS" && gh pr merge`, `|| echo "not merged"`, a trailing permission comment). "No review" needs the verb merge (`auto-merge` too) on the line, never a file name (`gate-and-merge.md`) or `mergeability` |
 | `review-rule` | medium | a per-push `@codex review` (3f), treating Codex review as a gate (3g), more than two review rounds (3d), a merge aging floor under three minutes (3f; a longer floor tightens the default, and a queue's aging with no merge, PR, head or review on the line is not a merge floor) |
 | `bypass-permissions` | high | `bypassPermissions` in a committed `.claude/settings*.json` |
@@ -926,7 +925,6 @@ findings. Exit 0 clean, 1 findings, 2 not auditable (including an internal error
 | `local-restriction` | medium | a local rule tighter than the estate default with no dated owner decision (BLUEPRINT P14): a `gated`/`human-only` authority, a `delegation.json` that disables or narrows Muse or the local runtime below the defaults of claude-config `tools/delegation_policy.py` (a dropped or web-closed mode, `commit`/`trust_workspace` off, a lower ceiling or effort, an added `repos_denied` entry; Grok is parked, so closing it restates the estate; `contributor_mode: false` refuses only the retired contributor models), or a merge aging floor above three minutes or any hours. One sentence of the declaration's `notes`, or the doc line, naming a positive owner act (decision, direction, approval, pick ...) and a valid ISO date excuses it; "no owner decision as of D" and "awaiting owner approval" do not. A tier declaration is frozen only when every declaration present says so |
 | `muse-rationale` | low | a living line that restricts Muse for Contributor/training mode (Muse is allowed like any provider; Ember, Wonder and Wonder Full have no Contributor mode; the Spark contributor is retired: owner 2026-12-18); a line stating that fact, or the wrapper's `--contributor-mode off` flag, is none |
 | `fallback-marker` / `fallback-mode` | medium / high | a `# fallback:` (or `//`) line in code or config that is not `# fallback: <id> <fail-closed\|fail-open-alarm> - <why>`; a `fail-open-alarm` marker whose id or reason names money, payments, billing, trading, merge, deploy, permissions, secrets, tokens or credentials, which fail closed (BLUEPRINT P15) |
-| `contract-lock-invalid` / `contract-drift` / `contract-lock-missing` | medium / medium / low | see the contract lock below |
 
 `merge: free` is the estate default and is never a finding: only `gated` and `human-only` tighten it.
 Exclusions are deliberate and visible. Archive, legacy, history, changelog, ledger, decision-record,
@@ -953,39 +951,6 @@ table proves each rule and each exclusion bites (`tests/test_estate_conformance.
 
 The model tables follow claude-config `tests/check-agent-models.ps1` and the roster in `rules/laws.md`,
 and the delegation defaults follow `tools/delegation_policy.py`; a change there updates them together.
-
-**The contract lock** (`.agent-harness/contract.lock`, BLUEPRINT P13). It pins, by hash, only the facts of
-the estate laws that a repository relies on, so a contract change reaches only the repositories it touches:
-
-```json
-{"schema": "estate-contract-lock/1", "contract": "<sha256-12 of laws.md>", "locked": "2026-12-18",
- "facts": {"law-3-review": "<sha256-16>", "law-4-merge": "<sha256-16>", "law-9-roster": "<sha256-16>"}}
-```
-
-- **Facts.** A fact is a block of the laws file, hashed over its whitespace-normalised text. Each block
-  runs from its opener to the next numbered law or heading: `law-2-ci`, `law-3-review`, `law-4-merge`,
-  `law-5-tier`, `law-7-human-todo` and `law-9-roster`. Moving
-  or rewrapping text changes no hash; editing a law's words changes only that fact's hash.
-- **Relevant facts (`relies_on`).** These are the facts the repository's agent-surface docs use, plus the
-  facts its declarations imply:
-  - CI wording → `law-2-ci`;
-  - review or `@codex` → `law-3-review`;
-  - the verb merge or `estate_merge` → `law-4-merge`;
-  - a model or runtime name → `law-9-roster`;
-  - a tier declaration → `law-5-tier`;
-  - a delegation declaration → `law-9-roster`;
-  - a human-action file → `law-7-human-todo`.
-- **Reading the lock.** A lock needs the schema, a string `contract`, an ISO `locked` date and string
-  hashes; a `--contract` file holding none of the facts is refused (exit 2). Without `--contract` the lock
-  is only validated (`contract-lock-invalid`). With
-  `--contract <laws.md>` the audit reports:
-  - `contract-drift` when a locked fact's hash changed, or when the repository relies on a fact the
-    contract has and the lock does not pin;
-  - `contract-lock-missing` when the repository relies on facts and carries no lock.
-
-  `--print-lock` prints the lock the repository should carry and writes nothing. The weekly sync writes
-  it in a PR for a repository only when that printed lock's `facts` differ from the committed one. A new
-  `contract` hash alone, with no relied-on fact changed, opens nothing.
 
 ## §10 Gardener spec
 
