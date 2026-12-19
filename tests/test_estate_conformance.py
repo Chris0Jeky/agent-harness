@@ -38,6 +38,9 @@ DRIFTED = {
         "Heads must age 1 minute before merging.\n"
         "Allow up to four review rounds.\n"
         "Wait for the Codex review before merging.\n"
+        "Wait for the Codex review, up to three hours, before merging.\n"
+        "Wait for the Codex review before merging. Keep at most two PRs open.\n"
+        "Wait for the Codex review, then fix up to five findings.\n"
     ),
     "docs/agentic/MERGE.md": "If good: `gh pr merge 249 --merge --delete-branch`.\n",
     ".claude/agents/reviewer.md": "---\nname: reviewer\nmodel: sonnet\n---\nReview diffs.\n",
@@ -186,6 +189,9 @@ EXPECTED_DRIFTED = {
     ("review-rule", "docs/agentic/REVIEW.md", 2, "medium"),
     ("review-rule", "docs/agentic/REVIEW.md", 3, "medium"),
     ("review-rule", "docs/agentic/REVIEW.md", 4, "medium"),
+    ("review-rule", "docs/agentic/REVIEW.md", 5, "medium"),
+    ("review-rule", "docs/agentic/REVIEW.md", 6, "medium"),
+    ("review-rule", "docs/agentic/REVIEW.md", 7, "medium"),
     ("merge-route", "docs/agentic/MERGE.md", 1, "high"),
     ("retired-model", ".claude/agents/reviewer.md", 3, "medium"),
     ("bypass-permissions", ".claude/settings.json", 3, "high"),
@@ -295,6 +301,9 @@ CLEAN = {
         "- A change of about 15 lines or fewer needs no review when its checks are green, then merge.\n"
         "- A docs typo may merge with no review (law 3g).\n"
         "- Sonnet 5.5 is retired; route that work to Opus 5.5.\n"
+        "- The tool waits for the Codex review of that head (at most six\n"
+        "  minutes, checks running meanwhile).\n"
+        "- Heads age 6 minutes before merge unless the review lands first.\n"
         "- Heads age 3 minutes before merge; post `@codex review` only on explicit human direction.\n"
         "- Reviews must never be routed to\n"
         "  Sonnet 4.6 at any effort.\n"

@@ -442,7 +442,11 @@ REVIEW_RULES = (
     (
         "waits on Codex as a gate (law 3g)",
         re.compile(
+            # the merge tool's own wait, bounded at six minutes, is law 4, not a gate
             r"\bwait\w*\s+(?:on|for)\s+(?:the\s+)?(?:automatic\s+)?codex\b"
+            # (the unit may sit on the next line)
+            r"(?![^.;!?]{0,80}\b(?:at most|up to|no more than)\s+"
+            r"(?:[1-6]|one|two|three|four|five|six)(?:[- ]?min(?:ute)?s?\b|\s*$))"
             r"|\bcodex\s+(?:review\s+)?(?:is\s+)?(?:required|mandatory|must pass)\b"
             r"|\brequires?\s+(?:a\s+)?codex\s+(?:review|approval|thumbs)",
             re.IGNORECASE,
@@ -524,10 +528,10 @@ DELEGATION_DEFAULTS = {
         "repos_denied": ("hq-private",),
     },
 }
-# A merge aging floor longer than the estate's three minutes tightens law 3f.
+# A merge aging floor longer than the estate's six minutes tightens law 3f.
 LONG_AGING = re.compile(
     r"\b(?:age|ages|aged|aging|ageing|soak|soaks|soaked|soaking)\b[^,;.]{0,20}?"
-    r"\b(?:(?:[4-9]|[1-9]\d+)[- ]?min(?:ute)?s?|(?:an|[1-9]\d*)[- ]?h(?:ours?|rs?)?)\b",
+    r"\b(?:(?:[7-9]|[1-9]\d+)[- ]?min(?:ute)?s?|(?:an|[1-9]\d*)[- ]?h(?:ours?|rs?)?)\b",
     re.IGNORECASE,
 )
 # Owner fact 2026-12-18: Muse is allowed like any provider; Ember, Wonder and Wonder Full have no
@@ -753,18 +757,22 @@ def too_large(path: Path) -> bool:
         return False
 
 
-def read_text(path: Path) -> str | None:
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-            return None
-        raw = path.read_bytes()
-    except OSError:
-        return None
+def decode(raw: bytes) -> str | None:
+    """A file's text, or None for a binary one."""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):  # UTF-16 with its byte-order mark
         return raw.decode("utf-16", "replace")
     if b"\0" in raw[:8192]:
         return None
     return raw.decode("utf-8-sig", "replace")
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return None
+        return decode(path.read_bytes())
+    except OSError:
+        return None
 
 
 class Audit:
@@ -1076,7 +1084,7 @@ class Audit:
                 rel,
                 number,
                 line,
-                "merge aging floor above the estate's three minutes (law 3f) with no dated "
+                "merge aging floor above the estate's six minutes (law 3f) with no dated "
                 "owner decision on the line",
             )
 
