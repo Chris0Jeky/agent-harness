@@ -143,6 +143,13 @@ DRIFTED = {
         indent=2,
     ),
     ".muse/agents.json": '{"agents": {"scout": {"model":"haiku"}}}\n',
+    # GPT-5.6 Luna is retired (owner 2026-12-18): by id, by name, unversioned with an effort, as an alias.
+    ".codex/agents/paved.toml": 'model = "gpt-5.6-luna"\n',
+    ".codex/agents/alias.toml": 'model = "luna"\n',
+    "agents/luna.md": (
+        "Paved work goes to GPT-5.6 Luna.\nLuna medium takes the rest.\n"
+        "GPT-6 Luna comes last, after gpt-5.6-luna.\n"
+    ),
     ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
     # Local rules tighter than the estate's, with no dated owner decision (owner 2026-12-18).
     ".agent-harness/delegation.json": json.dumps(
@@ -194,6 +201,11 @@ EXPECTED_DRIFTED = {
     ("review-rule", "docs/agentic/REVIEW.md", 7, "medium"),
     ("merge-route", "docs/agentic/MERGE.md", 1, "high"),
     ("retired-model", ".claude/agents/reviewer.md", 3, "medium"),
+    ("retired-model", ".codex/agents/paved.toml", 1, "medium"),
+    ("retired-model", ".codex/agents/alias.toml", 1, "medium"),
+    ("retired-model", "agents/luna.md", 1, "medium"),
+    ("retired-model", "agents/luna.md", 2, "medium"),
+    ("retired-model", "agents/luna.md", 3, "medium"),
     ("bypass-permissions", ".claude/settings.json", 3, "high"),
     ("banned-model", ".codex/config.toml", 1, "high"),
     ("merge-route", "scripts/ship.sh", 2, "high"),
@@ -315,9 +327,12 @@ CLEAN = {
     "docs/archive/OLD_ROUTING.md": "Pin `gpt-6.1-sol` for the developer.\n",
     "docs/ROUTING_HISTORY.md": "We used Sonnet 5.5 for review.\n",
     "docs/notes.md": "2026-10-01: reviews ran on Sonnet 5.5.\n",
-    # Luna is retired (owner 2026-12-18) but unreported until claude-config names its successor pool
-    ".codex/agents/spark-fallback.toml": 'model = "gpt-5.6-luna"\n',
-    "docs/agentic/LUNA.md": "Luna medium takes qualifying Spark work when Spark is unavailable.\n",
+    # GPT-6 Luna is the small-tier pool's last resort (owner 2026-12-18), so only older ones are drift
+    ".codex/agents/last-resort.toml": 'model = "gpt-6-luna"\n',
+    "docs/agentic/LUNA.md": (
+        "GPT-6 Luna medium is the last resort.\nRun gpt-6-luna high for it.\n"
+        "GPT-5.6 Luna is retired.\nLuna high-level notes live here.\n"
+    ),
     "tests/test_models.py": 'BANNED = "gpt-6.1-sol"\n',
     "tests/helpers.py": 'PIN = "gpt-6.1-sol"\n',
     "docs/decisions/ADR-0007.md": "Pin `gpt-6.1-sol` for the developer.\n",
@@ -761,6 +776,19 @@ MUTANTS = {
     "retired: Opus dropped": (
         "RETIRED_MODELS",
         lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Opus")),
+    ),
+    "retired: Luna dropped": (
+        "RETIRED_MODELS",
+        lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Luna")),
+    ),
+    "retired: GPT-6 Luna reported too": (
+        "RETIRED_MODELS",
+        lambda m: m.RETIRED_MODELS
+        + (("Luna", re.compile(r"gpt-[\d.]+-luna", re.IGNORECASE)),),
+    ),
+    "retired: the Luna alias unread": (
+        "ALIAS_PINS",
+        lambda m: {k: v for k, v in m.ALIAS_PINS.items() if k != "luna"},
     ),
     "retired: Spark dropped": (
         "RETIRED_MODELS",

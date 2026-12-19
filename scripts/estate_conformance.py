@@ -9,9 +9,9 @@ Rules (ids are stable; the JSON names them):
 
 - ``banned-model``: a banned model id (superseded Codex Sol/Astra ids, Haiku 4.x, any Fable
   but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
-- ``retired-model``: a retired model (Sonnet, Opus before 5.5, the Spark contributor). GPT-5.6 Luna
-  is retired too (owner decision 2026-12-18) but not reported until claude-config's routing docs
-  name its successor pool, so a finding has a replacement to point at.
+- ``retired-model``: a retired model (Sonnet, Opus before 5.5, GPT-5.6 Luna and older, the Spark
+  contributor). GPT-6 Luna is the small-tier pool's last resort, never a finding; the pool that
+  replaces GPT-5.6 Luna is in claude-config ``docs/laws/routing.md``.
 - ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
   (``gh pr merge``, the REST merge endpoint, squash merging, merging with no review). High
   only where agents take instructions (agent surfaces, scripts, workflows); a product doc that
@@ -270,6 +270,14 @@ RETIRED_MODELS = (
         ),
     ),
     (
+        # "Luna medium" with no version is the retired one; "GPT-6 Luna medium" is allowed.
+        "Luna before GPT-6 (retired 2026-12-18)",
+        re.compile(
+            r"(?<![\w.])gpt[- ][1-5](?:\.\d+)*[- ]luna\b|(?<!\d[- ])\bLuna\s+(?:low|medium|high|xhigh|max)\b(?!-)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "Spark contributor",
         re.compile(
             r"(?<![\w.])muse-spark-[\d.]+-contributor\b|\bSpark[- ]contributor\b",
@@ -282,6 +290,7 @@ ALIAS_PINS = {
     "fable": "banned-model",
     "haiku": "banned-model",
     "sonnet": "retired-model",
+    "luna": "retired-model",
 }
 # Any key naming a model (model, model_id, reviewModel, CODEX_MODEL, OPENAI_MODEL=...), anywhere on the
 # line, so compact JSON and shell assignments are read too.
