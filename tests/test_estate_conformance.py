@@ -149,6 +149,9 @@ DRIFTED = {
     "agents/luna.md": (
         "Paved work goes to GPT-5.6 Luna.\nLuna medium takes the rest.\n"
         "GPT-6 Luna comes last, after gpt-5.6-luna.\n"
+        "Small jobs go to 5.6 Luna medium.\n"
+        # another sentence's version excuses nothing
+        "The last resort is GPT-6. Luna medium takes paved work.\n"
     ),
     ".claude/agents/bom.md": "\ufeff---\nname: bom\nmodel: fable\n---\nDesign.\n",
     # Local rules tighter than the estate's, with no dated owner decision (owner 2026-12-18).
@@ -206,6 +209,8 @@ EXPECTED_DRIFTED = {
     ("retired-model", "agents/luna.md", 1, "medium"),
     ("retired-model", "agents/luna.md", 2, "medium"),
     ("retired-model", "agents/luna.md", 3, "medium"),
+    ("retired-model", "agents/luna.md", 4, "medium"),
+    ("retired-model", "agents/luna.md", 5, "medium"),
     ("bypass-permissions", ".claude/settings.json", 3, "high"),
     ("banned-model", ".codex/config.toml", 1, "high"),
     ("merge-route", "scripts/ship.sh", 2, "high"),
@@ -332,6 +337,7 @@ CLEAN = {
     "docs/agentic/LUNA.md": (
         "GPT-6 Luna medium is the last resort.\nRun gpt-6-luna high for it.\n"
         "GPT-5.6 Luna is retired.\nLuna high-level notes live here.\n"
+        "**GPT-6** Luna high works too.\nWhen every pool is empty, use GPT-6\nLuna medium for it.\n"
     ),
     "tests/test_models.py": 'BANNED = "gpt-6.1-sol"\n',
     "tests/helpers.py": 'PIN = "gpt-6.1-sol"\n',
@@ -785,6 +791,11 @@ MUTANTS = {
         "RETIRED_MODELS",
         lambda m: m.RETIRED_MODELS
         + (("Luna", re.compile(r"gpt-[\d.]+-luna", re.IGNORECASE)),),
+    ),
+    "retired: GPT-6 before Luna unread": ("GPT6_BEFORE", lambda m: NEVER),
+    "retired: any GPT-6 nearby excuses Luna": (
+        "GPT6_BEFORE",
+        lambda m: re.compile(r"gpt-6", re.IGNORECASE),
     ),
     "retired: the Luna alias unread": (
         "ALIAS_PINS",

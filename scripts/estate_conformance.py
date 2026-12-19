@@ -270,10 +270,10 @@ RETIRED_MODELS = (
         ),
     ),
     (
-        # "Luna medium" with no version is the retired one; "GPT-6 Luna medium" is allowed.
+        # "Luna medium" with no version is the retired one; GPT6_BEFORE excuses "GPT-6 Luna medium".
         "Luna before GPT-6 (retired 2026-12-18)",
         re.compile(
-            r"(?<![\w.])gpt[- ][1-5](?:\.\d+)*[- ]luna\b|(?<!\d[- ])\bLuna\s+(?:low|medium|high|xhigh|max)\b(?!-)",
+            r"(?<![\w.])gpt[- ][1-5](?:\.\d+)*[- ]luna\b|\bLuna\s+(?:low|medium|high|xhigh|max)\b(?!-)",
             re.IGNORECASE,
         ),
     ),
@@ -285,6 +285,8 @@ RETIRED_MODELS = (
         ),
     ),
 )
+# The version of an allowed "GPT-6 Luna medium", right before the name: in markup or ending the line above.
+GPT6_BEFORE = re.compile(r"\bgpt[- ][6-9](?:\.\d+)*[\s*_`'\"-]*$", re.IGNORECASE)
 # A bare alias as a structured pin can resolve to a banned or retired version.
 ALIAS_PINS = {
     "fable": "banned-model",
@@ -985,6 +987,10 @@ class Audit:
         ):
             for label, pattern in table:
                 for found in pattern.finditer(line):
+                    if found.group(0).lower().startswith("luna") and GPT6_BEFORE.search(
+                        f"{self.context} {line[: found.start()]}"
+                    ):
+                        continue
                     if not self._suppressed(line, *found.span(), kind):
                         self.add(rule, rel, number, line, f"{label}: {found.group(0)}")
                         return
