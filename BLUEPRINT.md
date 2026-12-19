@@ -81,7 +81,7 @@ scheduled consumer degrades into noise (314/314 failure-ledger entries unclassif
 Push/merge autonomy is a written per-repo setting
 in `.agent-harness/tier.json` — the same developer currently runs opposite git postures in different repos,
 discoverable only by tripping hooks. Which model may merge which change is declared the same way:
-global law 10's impact ladder classes a change from its paths and seams, never from the model's
+global law 4's impact ladder classes a change from its paths and seams, never from the model's
 word (unmeasured is high), and a ladder model merges only with its launcher's receipt, through
 `tools/estate_merge.py` (executable spec: `scripts/merge_gate_model.py ladder`).
 
@@ -99,13 +99,13 @@ deleted, not maintained; superseded docs leave the routed path.
 
 ### P11. Every loop terminates
 
-Review and termination are defined by global laws 2 and 11,
+Review and termination are defined by global laws 3 and 8,
 not a separate local round count. See [SPECS §1](./SPECS.md#1-global-laws--pointer-not-a-mirror)
 for the canonical source and `review-and-ship` for the operational procedure.
 
 ### P12. Mission first
 
-Global law 12 defines mission scope; global law 11 defines termination.
+Global law 8 defines mission scope; global law 8 defines termination.
 No new gates whose subject is other gates or doc consistency. The existing grandfathered
 set remains: already-built gates, §3 stale-map stamps, the T3 docs-stamp/budget lane,
 §7 vendor parity-diffs and SPECS §7 stop-hook states. The Gardener may propose retiring
@@ -153,7 +153,7 @@ and more, but may not apply them on their own (owner decision 2026-12-18).
 
 A change to a protected path keeps the full review pair whatever its size (owner decision
 2026-12-18). Protected paths are tier declarations, delegation and settings files, the deny
-floor, gates and their scripts, laws, and merge authority. Global law 2g's size tiers and proof
+floor, gates and their scripts, laws, and merge authority. Global law 3g's size tiers and proof
 route never shrink it.
 
 ---
@@ -161,8 +161,8 @@ route never shrink it.
 ## 1. The Tier Ladder
 
 **Tiers add verification, never permission.** Every tier ships autonomously on its own
-authority behind global law 2's risk-calibrated gate (green proving checks; a clean connector
-outcome for documentation-only or very-low-risk work, otherwise the review global law 2g's size
+authority behind global law 3's risk-calibrated gate (green proving checks; a clean connector
+outcome for documentation-only or very-low-risk work, otherwise the review global law 3g's size
 tiers set or its oracle proof route, merged through `tools/estate_merge.py`); what rises with blast radius is the extra verification — a second distinct lens for
 genuinely high-risk work at T3, the full declared gate at T4. A tier is never a reason to wait, ask, or leave finished
 work unmerged — within the repo's declared authority: `.agent-harness/tier.json` binds over
@@ -171,9 +171,9 @@ these defaults, and `merge: gated`/`human-only` means exactly that at any tier.
 | Tier | Name | Defined by (blast radius) | Standing context | CI | Authority (default) | Estate examples |
 |---|---|---|---|---|---|---|
 | T0 | **Tombstone** | Nothing runs here | ≤200 tokens | none | none | home-directory wrapper folders, stale product clones, one-off fix checkouts, junk wrappers |
-| T1 | **Sandbox** | Only irreversible loss matters (secrets, privacy, money) | ≤1k | none | push+merge free behind global law 2's gate | hq-private (+`sensitive_data`), LeetCode, CV-builder, new prototypes |
-| T2 | **Daily driver** | Lost work / lost context costs real hours | ≤3k | none (optional fast pre-commit) | push+merge free behind global law 2's gate | extract-api (reference implementation), NavSentinel |
-| T3 | **Workshop** | Regressions are expensive; sole stakeholder | ≤6k | required lane, single-OS, <10 min | push+merge free behind global law 2's gate, plus a second lens for high-risk work | Taskdeck (after diet), wealthlens-hq |
+| T1 | **Sandbox** | Only irreversible loss matters (secrets, privacy, money) | ≤1k | none | push+merge free behind global law 3's gate | hq-private (+`sensitive_data`), LeetCode, CV-builder, new prototypes |
+| T2 | **Daily driver** | Lost work / lost context costs real hours | ≤3k | none (optional fast pre-commit) | push+merge free behind global law 3's gate | extract-api (reference implementation), NavSentinel |
+| T3 | **Workshop** | Regressions are expensive; sole stakeholder | ≤6k | required lane, single-OS, <10 min | push+merge free behind global law 3's gate, plus a second lens for high-risk work | Taskdeck (after diet), wealthlens-hq |
 | T4 | **Live wire** | Other people, money, or production data | ≤8k | full gate + branch protection | push/merge behind the repo's declared full gate | olb/series_tools_python, staticprofit (if revived) |
 
 **Overlay flags** (orthogonal to tier, set in `tier.json`):
@@ -224,8 +224,8 @@ The lightest posture. Bypass comes only from user settings or a launch flag; the
 `defaultMode` (global laws, "Claude Code runtime facts"). A deny floor (§2) rides along only where
 a host or the repo wires one. CLAUDE.md ≤40
 lines: what this is, how to run it, any hard data rule. No CI, no STATUS, no skills beyond the
-global process three, no repo review policy beyond global law 2, no read-first list. Start inline;
-a read-only review subagent is always allowed (global law 2's independent review). **Promote to T2** on evidence of durable use: 3rd+ return session, something
+global process three, no repo review policy beyond global law 3, no read-first list. Start inline;
+a read-only review subagent is always allowed (global law 3's independent review). **Promote to T2** on evidence of durable use: 3rd+ return session, something
 consuming its output, or the first "wish I had a test" moment.
 
 ### T2 — Daily driver (template: extract-api, the estate's cleanest instance)
@@ -235,7 +235,7 @@ consuming its output, or the first "wish I had a test" moment.
   the skill is the home, the hook only points at it.
 - `HUMAN_TODO.md` (standard name; existing wired names like Taskdeck's OUTSTANDING_TASKS.md
   are grandfathered — note the alias in ESTATE.md): human-only items with IDs, surfaced in
-  every summary, checked off per global law 5 (direct evidence of completion; a human decision is
+  every summary, checked off per global law 7 (direct evidence of completion; a human decision is
   never inferred).
 - `tasks/BACKLOG.md` session protocol (P9 starts here).
 - PostToolUseFailure → sanitized JSONL ledger, with a triage cadence (Gardener, §4).
@@ -257,16 +257,16 @@ Everything in T2, plus:
   red-lane law (below).
 - **Branch protection requiring the lane by name** (verify via `gh api`, don't assume).
 - **Region system ON** (§3) — the promotion trigger and the cure are the same thing.
-- **Bounded review pipeline** (global law 2; the `review-and-ship` skill is the concrete home):
+- **Bounded review pipeline** (global law 3; the `review-and-ship` skill is the concrete home):
   ONE review round — publish ready-for-review (marking ready triggers the Codex connector; do not
   post a routine `@codex review`), post findings on the PR. A clean connector outcome is the whole
-  gate only for documentation-only or very-low-risk work; other changes get what global law 2g's
+  gate only for documentation-only or very-low-risk work; other changes get what global law 3g's
   size tiers set, counted in changed lines outside tests (about 15 or fewer with green checks and
   a regression test: no review; up to about 50: one fresh-context adversarial review; above that,
   and on a security boundary, merge authority, the deny floor, a law or a gate at any size: that
   review plus one read-only cross-vendor lens, once, not per push), or meet its oracle proof route
   outside a pair-keeping seam; a clean result (zero findings) satisfies the round. Aging is global
-  law 2f's: three minutes per pushed head, waived for about 50 lines or fewer touching no risky
+  law 3f's: three minutes per pushed head, waived for about 50 lines or fewer touching no risky
   seam. `tools/estate_merge.py` measures size and seams and performs the merge.
   `scripts/merge_gate_model.py` is the executable model of this gate (contract:
   `docs/evals/MERGE_GATE_MODEL.md`). Then one severity-bar triage: only confirmed CRITICAL/HIGH
@@ -275,7 +275,7 @@ Everything in T2, plus:
   bot's P0/P1 meets the bar exactly when it names a confirmed correctness, security, or
   data-loss defect. One fix round, verified against the fix diff (another fresh-context pass only
   when the fixes changed logic or the risk boundary; never a per-fix `@codex review` — global law
-  2f/2g) — then ship or park (global law 11; P11); never
+  3f/3g) — then ship or park (global law 8; P11); never
   pause mid-pipeline to ask whether to continue. PostToolUse nudge after `gh pr create` points
   at the skill (~20 tokens, exactly when relevant).
 - **Stop-hook verification** (first tier for it): narrowly detectable states only — PR opened
@@ -300,7 +300,7 @@ Everything in T3, plus:
   triaged once by the severity bar (bots caught real bugs self-review missed 3+ recorded
   times) + never `--delete-branch` a stacked base, merged through `tools/estate_merge.py` like
   every tier (never squash). T4 raises how many independent eyes the
-  single review round gets, never how many rounds run — global law 11's ceiling binds here too.
+  single review round gets, never how many rounds run — global law 8's ceiling binds here too.
   Sweep-then-push for large PRs: one multi-agent sweep, one push — never round-per-push cycles.
 - **Blocking diff-scoped gitleaks** in the required lane (pr-mode never reds on legacy).
 - **Advisory-first gate flips** (ADR-0035 pattern): every new gate lands `enforce:false` with an
@@ -358,7 +358,7 @@ issues #41/#117/#123). Git refuses it on a tree with tracked modifications or un
 files and a checked-out branch survives it — but its clean check ignores gitignored content,
 which removal then deletes, so **a `.env` living only in that worktree is gone**; and a
 **detached** worktree's commits are held only by its own HEAD and die with the removal (global law
-7's `git switch -c` mandate exists for exactly this). Allowed because git checks the part
+6's `git switch -c` mandate exists for exactly this). Allowed because git checks the part
 that matters, never because the plain form is harmless. What DOES stay on the work-loss
 ladder is every spelling that can carry `--force` or disable git's check without showing it
 in argv: a runtime-computed action word, a dynamic option/separator-free operand token, and
@@ -501,7 +501,7 @@ definition (`~/.claude/agents/gardener.md` — the one canonical path this doc s
 pinned to a cheap model through three separate prose bans.
 
 - **Default-up rule**: when unsure whether a task needs judgment, use the stronger model.
-- **Hard rails**: a model merges only on global law 10's impact ladder (within its rung, with
+- **Hard rails**: a model merges only on global law 4's impact ladder (within its rung, with
   its launcher's receipt where the ladder asks for one, through `tools/estate_merge.py`; the
   models the ladder bars never merge); a weak model never edits canonical docs or the deny floor
   and never approves its own tier's gates. Pinned via `model:` in an agent definition —
@@ -584,11 +584,11 @@ from gone.
   items; the explicitly-requested exception to the global CLAUDE.md question-batching law),
   `model-effort-routing` (the
   effort→model→agent-count ladder plus the §3 fan-out caps that stop a reflexive subagent fleet),
-  and `review-and-ship` (the bounded review pipeline — global laws 2 and 11 in executable form; ships from
+  and `review-and-ship` (the bounded review pipeline — global laws 3 and 8 in executable form; ships from
   claude-config for both runtimes).
   That skill is the SINGLE home for named models and their effort bindings — §5 and SPECS §8 carry
   only the task-class→tier shape and point here; neither may restate the ladder. Global
-  CLAUDE.md (global law 5 + the Working-style section) and the T2 SessionStart nudge only point at these.
+  CLAUDE.md (global law 7 + the Working-style section) and the T2 SessionStart nudge only point at these.
   Repo-tier skills come from the template layer here; domain skills grow per-repo by the
   second-occurrence rule.
 - **Plugins**: enable only what maps to a workflow verb actually used; where a plugin overlaps
@@ -614,8 +614,8 @@ sessions in that repo (decision recorded in ESTATE.md per repo).
 - **Keep external bot reviewers everywhere at T3+** (Codex on PRs — Codex only, never Copilot):
   a free independent review tier that caught real bugs self-review missed. Publish
   ready-for-review (a draft invites no bots; marking ready triggers the review) and triage what
-  arrives once by the severity bar. Its clean outcome is the whole gate only under global law 2g;
-  it never licenses an unbounded comment loop (global law 11; P11).
+  arrives once by the severity bar. Its clean outcome is the whole gate only under global law 3g;
+  it never licenses an unbounded comment loop (global law 8; P11).
 - **If a second runtime is real** (olb today): thin vendor shim only — routing README +
   runtime config + one dated `00_ACTIVE.md` pointer (edited on pivots; it propagated the
   archive pivot in one 54-line edit). Shared skill BODIES with 4-line vendor adapters, plus a
@@ -626,7 +626,7 @@ sessions in that repo (decision recorded in ESTATE.md per repo).
   while CLAUDE.md says "only when asked" — same repo.)
 - **Global vendor mirror**: the universal laws Claude gets from `~/.claude/rules/laws.md` reach Codex
   through `~/.codex/AGENTS.md` (Codex's global personal-instructions file) — a faithful mirror of
-  the twelve global laws, tier ladder, working style (incremental commits, no-coauthor, right-sized fan-out)
+  the global laws, tier ladder, working style (incremental commits, no-coauthor, right-sized fan-out)
   and the floor note. It declares `rules/laws.md` canonical and is kept in sync by claude-config's
   `tests/check-law-parity.ps1`. This is WHY per-repo dual-runtime AGENTS.md files stay thin:
   the universal rules arrive globally for Codex exactly as they do for Claude, so nothing is
@@ -659,7 +659,7 @@ implied by these pointers.
 - **The harness generates its own workload.** An unbounded frontier — shell-bypass families,
   gates that check gates — consumes sessions without finishing any mission: measured
   2026-07-26, zero of this repo's 24 PRs added product capability and 81% of its open issues
-  were floor bypasses or floor false positives (issue #92). Global law 12 and P12 quarantine meta-work, and
+  were floor bypasses or floor false positives (issue #92). Global law 8 and P12 quarantine meta-work, and
   the Gardener may propose retiring any gate whose upkeep exceeds what it catches.
 - **Evidence becomes the product.** Closeouts that demand evidence categories but no task count
   teach agents to optimize evidence instead of outcomes (the overnight doctrine measured 9:1

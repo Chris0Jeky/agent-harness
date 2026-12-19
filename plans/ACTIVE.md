@@ -70,7 +70,7 @@ fail-closed cases. No new deployment follows from either reconciliation.
 
 ## Owner decisions in force
 
-- **Merge gate:** exact-head green proving checks, global law 2 review, the three-minute aging
+- **Merge gate:** exact-head green proving checks, global law 3 review, the three-minute aging
   floor and merge commits only. No squash. Source acceptance does not establish runtime state.
 - **Extraction:** the 2026-09-29 decision approved the public `charter-replay` repository,
   Apache-2.0 and demo GIF. The 2026-10-04 decision made the extraction manifest path-pinned.

@@ -20,7 +20,7 @@ HAPPY = [
     "proof_pass",
     "publish",
     "review_pass",
-    "lens_pass",  # the default size tier is large: law 2g's pair
+    "lens_pass",  # the default size tier is large: law 3g's pair
     "ci_green",
 ]
 BUILT = HAPPY[:5]  # leased, built, proven and published
@@ -73,12 +73,12 @@ class ExhaustiveTests(unittest.TestCase):
             "uncounted_review": ("illegal_merge", "review rounds"),
             "changes_reopen": ("illegal_merge", "review rounds"),
             "conflict_keeps_review": ("illegal_merge", "reviewed"),
-            # #359: observer hardening and global law 2g's semantic retarget
+            # #359: observer hardening and global law 3g's semantic retarget
             "semantic_retarget_keeps_review": ("illegal_merge", "reviewed"),
             "early_critical": ("illegal_merge", "review rounds"),
             "tick_before_push": ("illegal_merge", "aged"),
             "unfixed_critical": ("illegal_merge", "review rounds"),
-            # global law 2g's size tiers and proof route, 2f's aging exemption
+            # global law 3g's size tiers and proof route, 3f's aging exemption
             "pair_skipped": ("illegal_merge", "lens"),
             "unpaired_lens": ("illegal_merge", "lens"),
             "aging_exempt_large": ("illegal_merge", "aged"),
@@ -220,7 +220,7 @@ class LawScenarioTests(unittest.TestCase):
         self.assertFalse(enabled(run(HAPPY[:5]), "review_critical"))
 
     def test_a_critical_on_a_base_change_round_cannot_reopen(self):
-        """Global law 2d reopens only for a CRITICAL introduced by the fixes (Codex, #361)."""
+        """Global law 3d reopens only for a CRITICAL introduced by the fixes (Codex, #361)."""
         state = run(
             HAPPY[:5] + ["review_pass", "ci_green", "retarget_semantic"]
             + ["proof_pass", "publish"]
@@ -315,7 +315,7 @@ class LawScenarioTests(unittest.TestCase):
 
 
 class SizeTierTests(unittest.TestCase):
-    """Global law 2g's size tiers, its proof route, and law 2f's aging exemption."""
+    """Global law 3g's size tiers, its proof route, and law 3f's aging exemption."""
 
     def test_a_tiny_change_owes_no_review_and_need_not_age(self):
         state = run(BUILT, size="tiny")
@@ -368,7 +368,7 @@ class SizeTierTests(unittest.TestCase):
 
 
 class LadderTests(unittest.TestCase):
-    """Global law 10's impact ladder: the table against the law, over every input."""
+    """Global law 4's impact ladder: the table against the law, over every input."""
 
     def test_the_ladder_matches_the_law_and_every_mutant_is_caught(self):
         self.assertTrue(model.ladder_check()["ok"])

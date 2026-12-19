@@ -142,7 +142,7 @@ The lease is cooperative. `worktree-lease --action acquire` writes a short-lived
 
 ### Conformance
 
-`scripts/estate_conformance.py <repo> [--json] [--reviewed-since YYYY-MM-DD]` audits one checkout's governance against the estate contract, offline and read-only: banned or retired model ids, a merge route other than `estate_merge.py`, a review rule that contradicts law 2g, committed `bypassPermissions`, a missing, invalid or stale tier declaration, a missing `AGENTS.md`, and open human-action items with no inbox reference or expiry. `merge: free` is the default and never a finding. Dated history, tests and fixtures are excluded, and model ids outside agent surfaces are reported low for a human to classify (an app's own LLM setting is not an agent pin). Exit 0 is clean, 1 has findings, 2 could not audit. Rules and exclusions: [SPECS §9.2](SPECS.md#92-estate-conformance-audit).
+`scripts/estate_conformance.py <repo> [--json] [--reviewed-since YYYY-MM-DD]` audits one checkout's governance against the estate contract, offline and read-only: banned or retired model ids, a merge route other than `estate_merge.py`, a review rule that contradicts law 3g, committed `bypassPermissions`, a missing, invalid or stale tier declaration, a missing `AGENTS.md`, and open human-action items with no inbox reference or expiry. `merge: free` is the default and never a finding. Dated history, tests and fixtures are excluded, and model ids outside agent surfaces are reported low for a human to classify (an app's own LLM setting is not an agent pin). Exit 0 is clean, 1 has findings, 2 could not audit. Rules and exclusions: [SPECS §9.2](SPECS.md#92-estate-conformance-audit).
 
 ### Floor limits
 
