@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -87,6 +89,7 @@ class SweepTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = sweep.main(["--out", str(self.out), "--as-of", as_of, *args])
+        self.assertEqual(list(self.out.glob("*.partial")), [])
         path = self.out / f"{as_of}.json"
         report = json.loads(path.read_text("utf-8")) if path.exists() else None
         return code, report, out.getvalue() + err.getvalue()
@@ -98,9 +101,12 @@ class SweepTests(unittest.TestCase):
         clone = self.checkout("one", CLEAN)
         (clone / "AGENTS.md").write_text("unfinished local work\n", encoding="utf-8")
         (clone / "CLAUDE.md").write_text(SQUASH, encoding="utf-8")
+        self.git(clone, "config", "fetch.prune", "true")
         refs = self.git(clone, "for-each-ref")
+        index = (clone / ".git" / "index").read_bytes()
         status = self.git(clone, "status", "--porcelain")
         author = self.publish("one", {"AGENTS.md": SQUASH})
+        self.git(author, "tag", "v1")
         code, report, text = self.run_sweep("--repo", f"one={clone}")
         self.assertEqual(code, 0, text)
         row = report["repositories"][0]
@@ -109,6 +115,7 @@ class SweepTests(unittest.TestCase):
             self.rules(row["findings"]), {("merge-route", "AGENTS.md")}, text
         )
         self.assertEqual(self.git(clone, "for-each-ref"), refs)
+        self.assertEqual((clone / ".git" / "index").read_bytes(), index)
         self.assertEqual(self.git(clone, "status", "--porcelain"), status)
         self.assertFalse((clone / ".git" / "FETCH_HEAD").exists())
 
@@ -166,12 +173,19 @@ class SweepTests(unittest.TestCase):
     def test_an_audit_that_cannot_run_fails_its_repository(self):
         clone = self.checkout("one", CLEAN)
         broken = self.root / "broken.py"
-        for body in ("import sys; sys.exit(2)", "print('{}')", "print('no json')"):
+        partial = json.dumps({"schema": sweep.conformance.SCHEMA})
+        for body in (
+            "import sys; sys.exit(2)",
+            "print('{}')",
+            "print('no json')",
+            f"print({partial!r})",
+        ):
             broken.write_text(body, encoding="utf-8")
             with mock.patch.object(sweep, "AUDIT", broken):
                 code, report, text = self.run_sweep("--repo", f"one={clone}")
             self.assertEqual(code, 2, body)
-            self.assertIn("audit", report["repositories"][0]["error"], body)
+            error = report["repositories"][0]["error"]
+            self.assertRegex(error, "audit|internal error", body)
 
     def test_registry_host_paths_skips_and_frozen(self):
         one = self.checkout("one", CLEAN)
@@ -197,6 +211,12 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(report["not_on_this_host"], ["away"])
         self.assertIn("skipped by request: left-out", text)
         self.assertEqual(self.run_sweep(*args, "--repo", f"one={one}")[0], 2)
+        registry.write_text(
+            json.dumps({"repositories": [rows[0], rows[0]]}), encoding="utf-8"
+        )
+        code, _, text = self.run_sweep("--registry", str(registry), "--host", "here")
+        self.assertEqual(code, 2)
+        self.assertIn("listed twice", text)
         registry.write_text('{"repositories": [{"id": "x"}]}', encoding="utf-8")
         self.assertEqual(self.run_sweep("--registry", str(registry))[0], 2)
 
@@ -229,6 +249,105 @@ class SweepTests(unittest.TestCase):
             with self.assertRaises(sweep.SweepError):
                 sweep._write(root, rel, b"x", 1)
         self.assertEqual(list(root.iterdir()), [])
+        self.assertFalse((self.root / "out.md").exists())
+        sweep._write(root, "a.md", b"x", 1)
+        with self.assertRaises(sweep.SweepError):  # never one file over another
+            sweep._write(root, "a.md", b"y", 1)
+
+    def test_a_hung_child_tree_ends_at_the_timeout(self):
+        child = "import time; time.sleep(60)"
+        parent = (
+            "import subprocess, sys; "
+            f"subprocess.run([sys.executable, '-c', {child!r}])"
+        )
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            sweep.run([sys.executable, "-c", parent], 3, dict(os.environ))
+        self.assertLess(time.monotonic() - start, 45)
+
+    def test_repeats_and_findings_without_an_excerpt_are_told_apart(self):
+        def finding(line, excerpt="", detail="d"):
+            return {
+                "rule": "r",
+                "path": "p",
+                "line": line,
+                "excerpt": excerpt,
+                "detail": detail,
+            }
+
+        one, two = finding(1, "same"), finding(9, "same")
+        self.assertEqual(sweep.surplus([one, two], [one]), [two])
+        self.assertEqual(sweep.surplus([two], [one]), [])
+        tier, merge = finding(0, detail="tier"), finding(0, detail="merge")
+        self.assertEqual(sweep.surplus([merge], [tier]), [merge])
+
+    def test_a_frozen_repository_is_neither_resolved_nor_a_baseline(self):
+        found = {"rule": "r", "path": "p", "line": 1, "excerpt": "e", "detail": "d"}
+
+        def report(as_of, status, findings):
+            row = {"id": "one", "status": status, "findings": findings}
+            return {"as_of": as_of, "repositories": [row]}
+
+        audited, frozen = (
+            report(WEEK_1, "audited", [found]),
+            report(WEEK_2, "frozen", []),
+        )
+        row = {"id": "one", "status": "frozen", "findings": []}
+        sweep.compare(row, [audited])
+        self.assertEqual((row["compared_with"], row["resolved"]), (None, None))
+        row = {"id": "one", "status": "audited", "findings": [found]}
+        sweep.compare(row, [frozen, audited])
+        self.assertEqual((row["compared_with"], row["new"]), (WEEK_1, []))
+
+    def test_only_the_remotes_own_head_counts(self):
+        clone = self.checkout("one", CLEAN)
+        sha = self.git(clone, "rev-parse", "HEAD")
+        (clone / "sub").mkdir()
+        with self.assertRaisesRegex(sweep.SweepError, "inside another"):
+            sweep.remote_head(clone / "sub")
+        answers = {"rev-parse": b"\n", "ls-remote": f"{sha}\trefs/x/HEAD\n".encode()}
+        with mock.patch.object(sweep, "git", lambda _, name, *a, **k: answers[name]):
+            with self.assertRaisesRegex(sweep.SweepError, "no default branch"):
+                sweep.remote_head(clone)
+
+    def test_the_export_gives_the_findings_of_a_real_checkout(self):
+        tier = json.dumps({**json.loads(TIER), "human_todo": "TODO.org"})
+        clone = self.checkout(
+            "one",
+            {
+                ".agent-harness/tier.json": tier,
+                "TODO.org": "- [ ] an open item\n",
+                "CLAUDE.md": SQUASH,
+                "node_modules/x/README.md": SQUASH,
+                ".claude/settings.json": '{"defaultMode": "bypassPermissions"}\n',
+            },
+        )
+        target = self.root / "export"
+        target.mkdir()
+        sweep.export(clone, "HEAD", target)
+        self.assertFalse((target / "node_modules").exists())
+        as_of = date.fromisoformat(WEEK_1)
+        direct, exported = sweep.run_audit(clone, as_of), sweep.run_audit(target, as_of)
+        self.assertEqual(exported["findings"], direct["findings"])
+        self.assertLessEqual(
+            {"human-todo-untracked", "merge-route", "agents-missing"},
+            {f["rule"] for f in exported["findings"]},
+        )
+
+    def test_a_same_day_rerun_keeps_what_it_did_not_audit(self):
+        one = self.checkout("one", {**CLEAN, "CLAUDE.md": SQUASH})
+        two = self.checkout("two", CLEAN)
+        both = ("--repo", f"one={one}", "--repo", f"two={two}")
+        _, first, _ = self.run_sweep(*both)
+        code, second, _ = self.run_sweep("--repo", f"two={two}")
+        self.assertEqual((code, second["repositories"]), (0, first["repositories"]))
+        self.git(one, "remote", "set-url", "origin", str(self.root / "gone"))
+        code, third, text = self.run_sweep("--repo", f"one={one}")
+        self.assertEqual(code, 2)
+        row = third["repositories"][0]
+        self.assertEqual(row["findings"], first["repositories"][0]["findings"])
+        self.assertIn("git ls-remote", row["rerun_error"])
+        self.assertIn("RERUN FAILED  one", text)
 
     def test_same_day_rerun_is_not_its_own_baseline(self):
         clone = self.checkout("one", CLEAN)

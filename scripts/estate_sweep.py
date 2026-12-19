@@ -8,7 +8,8 @@ someone's unfinished work, and nothing in it is changed.
 
 The report (``<out>/<as-of>.json``, schema ``estate-sweep/1``) holds every repository's findings and,
 against the newest earlier report that audited the same repository, what is new and what is resolved.
-A repository that could not be audited is listed as ``failed``, never as clean.
+A repository that could not be audited is listed as ``failed``, never as clean. A second run on the
+same day adds to that day's report: it replaces the rows it audited and keeps the others.
 
 Repositories come from a registry (``--registry``, the agent-hq ``registry/estate.json`` schema) and
 from ``--repo ID=PATH``. Local paths and private names belong in those arguments, never in this file.
@@ -20,6 +21,7 @@ was audited, or the arguments are unusable.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import importlib.util
@@ -27,7 +29,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import posixpath
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -43,37 +47,94 @@ GIT_TIMEOUT = 300
 AUDIT_TIMEOUT = 900
 REPORT_NAME = re.compile(r"^\d{4}-\d\d-\d\d\.json$")
 SHA = re.compile(r"^[0-9a-f]{40,64}$")
+GIT_REDIRECTS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    }
+)
 
 
 class SweepError(Exception):
     """The sweep's arguments or one repository cannot be used; the message says why."""
 
 
-def git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(repo), *args],
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
-            capture_output=True,
-            timeout=GIT_TIMEOUT,
+def run(command: list[str], timeout: float, env: dict, stdin: bytes = b"") -> tuple:
+    """Exit code, stdout and stderr, through files: a child that outlives a timeout blocks no pipe."""
+    with (
+        tempfile.TemporaryFile() as given,
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+    ):
+        given.write(stdin)
+        given.seek(0)
+        process = subprocess.Popen(
+            command,
+            stdin=given,
+            stdout=out,
+            stderr=err,
             env=env,
+            start_new_session=os.name != "nt",
         )
+        try:
+            process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(process)
+            raise
+        out.seek(0)
+        err.seek(0)
+        return process.returncode, out.read(), err.read()
+
+
+def _kill_tree(process: subprocess.Popen) -> None:
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    process.kill()
+
+
+def git(repo: Path, *args: str, stdin: bytes = b"") -> bytes:
+    # no inherited GIT_DIR or the like, and no local replacement object in place of a real one
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REDIRECTS}
+    env.update(
+        GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_NO_REPLACE_OBJECTS="1"
+    )
+    try:
+        code, out, err = run(["git", "-C", str(repo), *args], GIT_TIMEOUT, env, stdin)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SweepError(f"git {args[0]}: {type(exc).__name__}") from exc
-    if result.returncode:
-        lines = result.stderr.decode("utf-8", "replace").strip().splitlines()
+    if code:
+        lines = err.decode("utf-8", "replace").strip().splitlines()
         raise SweepError(f"git {args[0]}: {lines[-1] if lines else 'failed'}")
-    return result.stdout
+    return out
 
 
 def remote_head(repo: Path) -> str:
     """The remote default branch's commit, its objects fetched; no ref or FETCH_HEAD is written."""
-    fields = git(repo, "ls-remote", "origin", "HEAD").decode().split()
-    if not fields or not SHA.match(fields[0]):
+    if git(repo, "rev-parse", "--show-prefix").strip():
+        raise SweepError("the configured path is inside another repository")
+    commit = None
+    for line in git(repo, "ls-remote", "origin", "HEAD").decode().splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref == "HEAD" and SHA.match(sha):  # the pattern also matches refs/x/HEAD
+            commit = sha
+    if commit is None:
         raise SweepError("the remote names no default branch")
-    commit = fields[0]
     try:
         git(repo, "cat-file", "-e", f"{commit}^{{tree}}")
     except SweepError:
@@ -84,6 +145,8 @@ def remote_head(repo: Path) -> str:
             "--no-tags",
             "--no-write-fetch-head",
             "--no-auto-maintenance",
+            "--no-recurse-submodules",
+            "--no-prune",
             "--refmap=",
             "origin",
             "HEAD",
@@ -92,34 +155,64 @@ def remote_head(repo: Path) -> str:
     return commit
 
 
+def blobs(repo: Path, wanted: list[tuple[str, int]]) -> list[bytes]:
+    """The contents of the named blobs, given as (object id, size)."""
+    if not wanted:
+        return []
+    request = "".join(f"{sha}\n" for sha, _ in wanted).encode()
+    data = git(repo, "cat-file", "--batch", stdin=request)
+    bodies, position = [], 0
+    for sha, size in wanted:
+        header = f"{sha} blob {size}\n".encode()
+        start = position + len(header)
+        if data[position:start] != header or len(data) <= start + size:
+            raise SweepError(f"git cat-file: unexpected object for {sha}")
+        bodies.append(data[start : start + size])
+        position = start + size + 1
+    return bodies
+
+
+def declared_todo(bodies: list[bytes]) -> set[str]:
+    """Paths the tier files name as ``human_todo``: the audit reads that file whatever its type."""
+    named = set()
+    for body in bodies:
+        try:
+            data = json.loads(body.decode("utf-8-sig"))
+        except ValueError:
+            continue  # the audit reports an unreadable tier file itself
+        rel = data.get("human_todo") if isinstance(data, dict) else None
+        if isinstance(rel, str) and rel.strip():
+            named.add(posixpath.normpath(rel.strip().replace("\\", "/")))
+    return named
+
+
 def export(repo: Path, commit: str, target: Path) -> int:
     """Write the files the audit reads. A link becomes a file holding its target, as git does here."""
-    wanted = []
+    tree = {}
     for entry in git(repo, "ls-tree", "-r", "-l", "-z", commit).split(b"\0"):
-        if not entry:
-            continue
         meta, _, raw = entry.partition(b"\t")
-        _mode, kind, sha, size = meta.split()
-        rel = raw.decode("utf-8", "surrogateescape")
-        if kind == b"blob" and conformance.kind_of(rel):
-            wanted.append((rel, sha, int(size)))
-    small = [row for row in wanted if row[2] <= conformance.MAX_BYTES]
-    data = b""
-    if small:
-        request = b"".join(sha + b"\n" for _, sha, _ in small)
-        data = git(repo, "cat-file", "--batch", stdin=request)
+        if raw and meta.split()[1] == b"blob":
+            _mode, _kind, sha, size = meta.decode().split()
+            tree[raw.decode("utf-8", "surrogateescape")] = (sha, int(size))
+    limit = conformance.MAX_BYTES
+    tiers = [tree[rel] for rel in conformance.TIER_FILES if rel in tree]
+    named = declared_todo(blobs(repo, [tier for tier in tiers if tier[1] <= limit]))
+    wanted = {
+        rel: found
+        for rel, found in tree.items()
+        if rel in named
+        or (
+            conformance.kind_of(rel)
+            and not {part.lower() for part in rel.split("/")[:-1]}
+            & conformance.SKIP_DIRS
+        )
+    }
     root = target.resolve()
-    position = 0
-    for rel, sha, size in small:
-        end = data.index(b"\n", position)
-        header = data[position:end].split()
-        if header != [sha, b"blob", str(size).encode()]:
-            raise SweepError(f"git cat-file: unexpected object for {rel!r}")
-        _write(root, rel, data[end + 1 : end + 1 + size], size)
-        position = end + 1 + size + 1
-    for rel, _, size in wanted:
-        if size > conformance.MAX_BYTES:  # the audit reports it as too large to scan
-            _write(root, rel, b"", size)
+    small = {rel: found for rel, found in wanted.items() if found[1] <= limit}
+    for rel, body in zip(small, blobs(repo, list(small.values()))):
+        _write(root, rel, body, len(body))
+    for rel in wanted.keys() - small.keys():
+        _write(root, rel, b"", wanted[rel][1])  # the audit reports it as too large
     return len(wanted)
 
 
@@ -129,32 +222,30 @@ def _write(root: Path, rel: str, body: bytes, size: int) -> None:
         raise SweepError(f"path {rel!r} cannot be written on this host")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "wb") as handle:
+        # "x": two names this file system folds into one fail, they never hide each other
+        with open(path, "xb") as handle:
             handle.write(body)
             handle.truncate(size)
+        if not path.is_file() or path.stat().st_size != size:  # a device name
+            raise OSError("not stored")
     except OSError as exc:
         raise SweepError(f"cannot write {rel!r}: {type(exc).__name__}") from exc
 
 
 def run_audit(folder: Path, as_of: date) -> dict:
     command = [sys.executable, str(AUDIT), str(folder), "--json", "--no-git"]
+    command += ["--as-of", as_of.isoformat()]
     try:
-        result = subprocess.run(
-            [*command, "--as-of", as_of.isoformat()],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=AUDIT_TIMEOUT,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        code, out, err = run(
+            command, AUDIT_TIMEOUT, {**os.environ, "PYTHONIOENCODING": "utf-8"}
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise SweepError(f"audit: {type(exc).__name__}") from exc
-    if result.returncode not in (0, 1):
-        lines = result.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise SweepError(
-            lines[-1] if lines else f"audit: exit code {result.returncode}"
-        )
+    if code not in (0, 1):
+        lines = err.decode("utf-8", "replace").strip().splitlines()
+        raise SweepError(lines[-1] if lines else f"audit: exit code {code}")
     try:
-        report = json.loads(result.stdout.decode("utf-8"))
+        report = json.loads(out.decode("utf-8"))
     except ValueError as exc:
         raise SweepError("audit: unreadable report") from exc
     if not isinstance(report, dict) or report.get("schema") != conformance.SCHEMA:
@@ -171,58 +262,83 @@ def sweep_one(name: str, path: Path, as_of: date) -> dict:
         with tempfile.TemporaryDirectory(prefix="estate-sweep-") as tmp:
             row["files_exported"] = export(path, row["commit"], Path(tmp))
             report = run_audit(Path(tmp), as_of)
+        for key in ("findings", "allowed", "counts", "files_scanned"):
+            row[key] = report[key]
+        row["files_skipped_large"] = report["files_skipped_large"]
+        row["status"] = "frozen" if report["frozen"] else "audited"
     except SweepError as exc:
         row["error"] = str(exc)
-        return row
     except Exception as exc:  # one repository never takes the others down
         row["error"] = f"internal error: {exc!r}"
-        return row
-    row["status"] = "frozen" if report["frozen"] else "audited"
-    for key in ("findings", "allowed", "counts", "files_scanned"):
-        row[key] = report[key]
-    row["files_skipped_large"] = report["files_skipped_large"]
     return row
 
 
 def finding_key(finding: dict) -> tuple:
     """A finding's identity across weeks: its line number may move."""
-    return finding["rule"], finding["path"], finding["excerpt"]
+    return (
+        finding["rule"],
+        finding["path"],
+        finding["excerpt"] or finding["detail"],
+    )
+
+
+def surplus(findings: list[dict], others: list[dict]) -> list[dict]:
+    """The findings that ``others`` does not hold, counting repeats."""
+    left = Counter(finding_key(f) for f in others)
+    extra = []
+    for finding in findings:
+        key = finding_key(finding)
+        if left[key]:
+            left[key] -= 1
+        else:
+            extra.append(finding)
+    return extra
+
+
+def read_report(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("schema") == SCHEMA else None
 
 
 def earlier_reports(out: Path, as_of: date) -> list[dict]:
     """Earlier readable reports, newest first."""
-    reports = []
-    names = (p for p in out.glob("*.json") if REPORT_NAME.match(p.name))
-    for path in sorted(names, reverse=True):
-        if path.stem >= as_of.isoformat():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and data.get("schema") == SCHEMA:
-            reports.append(data)
-    return reports
+    names = [p for p in out.glob("*.json") if REPORT_NAME.match(p.name)]
+    names = sorted((p for p in names if p.stem < as_of.isoformat()), reverse=True)
+    return [report for report in map(read_report, names) if report]
 
 
 def compare(row: dict, earlier: list[dict]) -> None:
-    """Add ``compared_with``, ``new`` and ``resolved`` against the last audit of this repository."""
+    """Add ``compared_with``, ``new`` and ``resolved`` against the last audit of this repository.
+
+    A frozen repository was not audited, so it neither compares nor serves as a baseline.
+    """
     row.update(compared_with=None, new=None, resolved=None)
-    if row["status"] == "failed":
+    if row["status"] != "audited":
         return
     for report in earlier:
         for old in report["repositories"]:
-            if old["id"] == row["id"] and old["status"] != "failed":
-                before = {finding_key(f) for f in old["findings"]}
-                now = {finding_key(f) for f in row["findings"]}
+            if old["id"] == row["id"] and old["status"] == "audited":
                 row["compared_with"] = report["as_of"]
-                row["new"] = [
-                    f for f in row["findings"] if finding_key(f) not in before
-                ]
-                row["resolved"] = [
-                    f for f in old["findings"] if finding_key(f) not in now
-                ]
+                row["new"] = surplus(row["findings"], old["findings"])
+                row["resolved"] = surplus(old["findings"], row["findings"])
                 return
+
+
+def merge_same_day(report: dict, before: dict) -> None:
+    """Keep the rows of an earlier run today that this run did not audit."""
+    rows = {row["id"]: row for row in before["repositories"]}
+    for row in report["repositories"]:
+        old = rows.get(row["id"])
+        if row["status"] == "failed" and old and old["status"] != "failed":
+            rows[row["id"]] = {**old, "rerun_error": row["error"]}
+        else:
+            rows[row["id"]] = row
+    report["repositories"] = [rows[name] for name in sorted(rows)]
+    for key in ("not_on_this_host", "skipped"):
+        report[key] = sorted({*report[key], *before[key]} - rows.keys())
 
 
 def registry_repositories(path: Path, host: str) -> tuple[dict[str, Path], list[str]]:
@@ -231,6 +347,8 @@ def registry_repositories(path: Path, host: str) -> tuple[dict[str, Path], list[
         rows = json.loads(path.read_text(encoding="utf-8"))["repositories"]
         here, elsewhere = {}, []
         for entry in rows:
+            if entry["id"] in here or entry["id"] in elsewhere:
+                raise ValueError(f"{entry['id']} is listed twice")
             local = entry["paths"].get(host)
             if local:
                 here[entry["id"]] = Path(local)
@@ -279,6 +397,11 @@ def summary(report: dict) -> str:
         f"{len(failed)} FAILED; {severities(everything)}"
     ]
     lines += [f"  FAILED  {r['id']}: {r['error']}" for r in failed]
+    lines += [
+        f"  RERUN FAILED  {r['id']}: {r['rerun_error']}; today's earlier audit is kept"
+        for r in rows
+        if r.get("rerun_error")
+    ]
     for row in audited:
         if row["compared_with"]:
             change = (
@@ -362,6 +485,9 @@ def main(argv=None) -> int:
         "not_on_this_host": elsewhere,
         "skipped": sorted(args.skip),
     }
+    before = read_report(args.out / f"{report['as_of']}.json")
+    if before:
+        merge_same_day(report, before)
     path = save(args.out, report)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
