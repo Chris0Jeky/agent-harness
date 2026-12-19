@@ -959,7 +959,8 @@ files to a temporary folder and audits them there, so a stale or dirty checkout 
 It writes `<out>/<as-of>.json` (`estate-sweep/1`, default `~/.estate/conformance`) with every finding and,
 against the newest earlier report that audited the same repository, what is `new` and `resolved` (a moved
 line is neither; a frozen repository is not compared). A repository that could not be audited is `failed`,
-never clean. A second run on the same day adds to that day's report and never drops an audited row. Exit 0 all audited, 1
+never clean. A second run on the same day adds to that
+day's report, and a failed rerun keeps the earlier audit; run one sweep at a time per output folder. Exit 0 all audited, 1
 some failed, 2 none audited. It opens no PR and calls no GitHub API: the weekly session that runs it does
 that, through the normal review and merge gate.
 

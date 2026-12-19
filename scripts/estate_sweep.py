@@ -264,6 +264,8 @@ def sweep_one(name: str, path: Path, as_of: date) -> dict:
             report = run_audit(Path(tmp), as_of)
         for key in ("findings", "allowed", "counts", "files_scanned"):
             row[key] = report[key]
+        for finding in report["findings"]:
+            finding_key(finding)  # a malformed one fails here, not in the comparison
         row["files_skipped_large"] = report["files_skipped_large"]
         row["status"] = "frozen" if report["frozen"] else "audited"
     except SweepError as exc:

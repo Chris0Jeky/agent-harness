@@ -444,8 +444,9 @@ REVIEW_RULES = (
         re.compile(
             # the merge tool's own wait, bounded at six minutes, is law 4, not a gate
             r"\bwait\w*\s+(?:on|for)\s+(?:the\s+)?(?:automatic\s+)?codex\b"
-            r"(?!.{0,80}\b(?:at most|up to|no more than)\s+(?:[1-6]|one|two|three|four|five|six)\b"
-            r"(?!\s+(?:hours?|days?|rounds?)\b))"
+            # (the unit may sit on the next line)
+            r"(?![^.;!?]{0,80}\b(?:at most|up to|no more than)\s+"
+            r"(?:[1-6]|one|two|three|four|five|six)(?:[- ]?min(?:ute)?s?\b|\s*$))"
             r"|\bcodex\s+(?:review\s+)?(?:is\s+)?(?:required|mandatory|must pass)\b"
             r"|\brequires?\s+(?:a\s+)?codex\s+(?:review|approval|thumbs)",
             re.IGNORECASE,

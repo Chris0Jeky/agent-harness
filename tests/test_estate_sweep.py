@@ -173,12 +173,15 @@ class SweepTests(unittest.TestCase):
     def test_an_audit_that_cannot_run_fails_its_repository(self):
         clone = self.checkout("one", CLEAN)
         broken = self.root / "broken.py"
-        partial = json.dumps({"schema": sweep.conformance.SCHEMA})
+        partial = {"schema": sweep.conformance.SCHEMA}
+        fields = ("allowed", "counts", "files_scanned", "files_skipped_large", "frozen")
+        malformed = {**partial, **dict.fromkeys(fields), "findings": [{"rule": "r"}]}
         for body in (
             "import sys; sys.exit(2)",
             "print('{}')",
             "print('no json')",
-            f"print({partial!r})",
+            f"print({json.dumps(partial)!r})",
+            f"print({json.dumps(malformed)!r})",
         ):
             broken.write_text(body, encoding="utf-8")
             with mock.patch.object(sweep, "AUDIT", broken):
