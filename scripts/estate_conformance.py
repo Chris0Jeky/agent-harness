@@ -757,18 +757,22 @@ def too_large(path: Path) -> bool:
         return False
 
 
-def read_text(path: Path) -> str | None:
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-            return None
-        raw = path.read_bytes()
-    except OSError:
-        return None
+def decode(raw: bytes) -> str | None:
+    """A file's text, or None for a binary one."""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):  # UTF-16 with its byte-order mark
         return raw.decode("utf-16", "replace")
     if b"\0" in raw[:8192]:
         return None
     return raw.decode("utf-8-sig", "replace")
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return None
+        return decode(path.read_bytes())
+    except OSError:
+        return None
 
 
 class Audit:

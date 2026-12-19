@@ -177,7 +177,7 @@ def declared_todo(bodies: list[bytes]) -> set[str]:
     named = set()
     for body in bodies:
         try:
-            data = json.loads(body.decode("utf-8-sig"))
+            data = json.loads(conformance.decode(body) or "")
         except ValueError:
             continue  # the audit reports an unreadable tier file itself
         rel = data.get("human_todo") if isinstance(data, dict) else None

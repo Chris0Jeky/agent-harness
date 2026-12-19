@@ -337,6 +337,13 @@ class SweepTests(unittest.TestCase):
             {f["rule"] for f in exported["findings"]},
         )
 
+    def test_the_declared_todo_is_found_in_every_encoding_the_audit_reads(self):
+        text = json.dumps({"human_todo": "./notes\\TODO.org"})
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            found = sweep.declared_todo([text.encode(encoding)])
+            self.assertEqual(found, {"notes/TODO.org"}, encoding)
+        self.assertEqual(sweep.declared_todo([b"\0", b"{", b"[]"]), set())
+
     def test_a_same_day_rerun_keeps_what_it_did_not_audit(self):
         one = self.checkout("one", {**CLEAN, "CLAUDE.md": SQUASH})
         two = self.checkout("two", CLEAN)
