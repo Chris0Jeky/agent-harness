@@ -15,10 +15,12 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (${{ matrix.os }})
+    name: Verify (${{ matrix.os }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
-    # Lint runs first so a slow runner cannot hide it; the Windows leg's tests
-    # and smoke matrix took 13-18 minutes on 2026-09-29 (#402).
+    # Three parts per OS run in parallel and together run every check: the Windows leg
+    # took 24-29 minutes in series on 18-19 Dec 2026 (unit tests 15-21, smoke matrix 4-6).
+    # scripts/test_shards.py splits the unit tests; tests/test_test_shards.py proves
+    # the parts cover every test exactly once. Lint runs first in the rest part.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -27,6 +29,10 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
+        part:
+          - rest
+          - model
+          - smoke
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -43,21 +49,27 @@ jobs:
 
       - name: Run Ruff
         run: python scripts/python_checks.py ruff
+        if: matrix.part == 'rest'
 
       - name: Check Black formatting
         run: python scripts/python_checks.py black
+        if: matrix.part == 'rest'
 
       - name: Compile Python sources
         run: python scripts/python_checks.py compile
+        if: matrix.part == 'rest'
 
       - name: Run unit tests
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: python scripts/test_shards.py ${{ matrix.part }}
+        if: matrix.part != 'smoke'
 
       - name: Run replay tests on the supported host
         run: python -m unittest discover -s replay_v0/tests -v
+        if: matrix.part == 'smoke'
 
       - name: Run deny-floor smoke matrix
         run: python templates/hooks/smoke_test.py
+        if: matrix.part == 'smoke'
 
   bundle-native-bind:
     name: bundle-native-bind

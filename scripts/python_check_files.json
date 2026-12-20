@@ -85,5 +85,7 @@
   "templates/hooks/dispatch.py",
   "templates/hooks/smoke_test.py",
   "scripts/python_checks.py",
-  "tests/test_python_checks.py"
+  "tests/test_python_checks.py",
+  "scripts/test_shards.py",
+  "tests/test_test_shards.py"
 ]
