@@ -1,6 +1,7 @@
 """scripts/test_shards.py: the CI parts together run every discovered test exactly once."""
 
 import importlib.util
+import re
 from pathlib import Path
 import unittest
 
@@ -17,13 +18,19 @@ def ids(suite):
 class PartitionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.whole = shards.discover()
-        cls.parts = {name: ids(shards.part(name, cls.whole)) for name in shards.NAMES}
+        # The reference is CI's old step, `unittest discover -s tests -p "test_*.py"`,
+        # loaded here independently of the script's own discovery.
+        cls.whole = unittest.TestLoader().discover(
+            str(shards.TESTS), pattern="test_*.py"
+        )
+        cls.parts = {name: ids(shards.part(name)) for name in shards.NAMES}
 
     def test_the_parts_cover_every_test_exactly_once(self):
         joined = [test_id for name in shards.NAMES for test_id in self.parts[name]]
         self.assertEqual(sorted(joined), sorted(ids(self.whole)))
         self.assertEqual(len(joined), len(set(joined)))
+        files = {path.stem for path in shards.TESTS.glob("test_*.py")}
+        self.assertEqual({t.split(".", 1)[0] for t in joined}, files)
 
     def test_every_named_module_exists_and_lands_in_its_part(self):
         for module, name in shards.PARTS.items():
@@ -44,6 +51,18 @@ class PartitionTests(unittest.TestCase):
             __name__.rsplit(".", 1)[-1],
             {t.split(".", 1)[0] for t in self.parts["rest"]},
         )
+
+    def test_ci_runs_every_part_on_every_os(self):
+        workflow = (shards.ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+        verify = workflow.split("\n  verify:\n", 1)[1].split(
+            "\n  bundle-native-bind:\n", 1
+        )[0]
+        matrix = re.search(r"\n        part:\n((?:          - \S+\n)+)", verify)
+        self.assertIsNotNone(matrix, "the verify job has no matrix.part list")
+        listed = re.findall(r"- (\S+)", matrix.group(1))
+        self.assertEqual(sorted(set(listed) - {"smoke"}), sorted(shards.NAMES))
+        self.assertIn("run: python scripts/test_shards.py ${{ matrix.part }}", verify)
+        self.assertIn("if: matrix.part != 'smoke'", verify)
 
     def test_an_unknown_part_is_refused(self):
         with self.assertRaises(ValueError):

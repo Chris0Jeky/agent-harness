@@ -1,8 +1,9 @@
 """Run one CI part of the unit tests; the parts together run every test exactly once.
 
 CI's Verify job runs each part on every operating system in parallel. Nothing is selected
-away: a module belongs to the part named in PARTS, and every other module, including a
-module that fails to import, belongs to "rest". `--list` prints the assignment.
+away: a module belongs to the part named in PARTS and every other module to "rest"; a
+module that fails to import still runs, as an error, in the part its name selects.
+`--list` prints the assignment.
 
     python scripts/test_shards.py rest      # run a part, verbose, exit 1 on failure
     python scripts/test_shards.py --list    # module -> part, one per line
