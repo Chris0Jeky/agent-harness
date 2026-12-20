@@ -29,8 +29,6 @@ class PartitionTests(unittest.TestCase):
         joined = [test_id for name in shards.NAMES for test_id in self.parts[name]]
         self.assertEqual(sorted(joined), sorted(ids(self.whole)))
         self.assertEqual(len(joined), len(set(joined)))
-        files = {path.stem for path in shards.TESTS.glob("test_*.py")}
-        self.assertEqual({t.split(".", 1)[0] for t in joined}, files)
 
     def test_every_named_module_exists_and_lands_in_its_part(self):
         for module, name in shards.PARTS.items():
@@ -57,12 +55,38 @@ class PartitionTests(unittest.TestCase):
         verify = workflow.split("\n  verify:\n", 1)[1].split(
             "\n  bundle-native-bind:\n", 1
         )[0]
-        matrix = re.search(r"\n        part:\n((?:          - \S+\n)+)", verify)
-        self.assertIsNotNone(matrix, "the verify job has no matrix.part list")
-        listed = re.findall(r"- (\S+)", matrix.group(1))
-        self.assertEqual(sorted(set(listed) - {"smoke"}), sorted(shards.NAMES))
-        self.assertIn("run: python scripts/test_shards.py ${{ matrix.part }}", verify)
-        self.assertIn("if: matrix.part != 'smoke'", verify)
+
+        def listed(key):
+            found = re.search(rf"\n        {key}:\n((?:          - \S+\n)+)", verify)
+            self.assertIsNotNone(found, f"the verify job has no matrix.{key} list")
+            return re.findall(r"- (\S+)", found.group(1))
+
+        # Every part on every OS: no part, OS or single job may drop out of the matrix.
+        self.assertEqual(sorted(listed("part")), sorted([*shards.NAMES, "smoke"]))
+        self.assertEqual(
+            listed("os"), ["ubuntu-latest", "windows-latest", "macos-latest"]
+        )
+        self.assertNotRegex(verify, r"\n\s+(include|exclude):")
+        steps = {
+            "Run unit tests": (
+                "python scripts/test_shards.py ${{ matrix.part }}",
+                "matrix.part != 'smoke'",
+            ),
+            "Run replay tests on the supported host": (
+                "python -m unittest discover -s replay_v0/tests -v",
+                "matrix.part == 'smoke'",
+            ),
+            "Run deny-floor smoke matrix": (
+                "python templates/hooks/smoke_test.py",
+                "matrix.part == 'smoke'",
+            ),
+        }
+        for name, (command, condition) in steps.items():
+            with self.subTest(step=name):
+                self.assertIn(
+                    f"      - name: {name}\n        run: {command}\n        if: {condition}\n",
+                    verify,
+                )
 
     def test_an_unknown_part_is_refused(self):
         with self.assertRaises(ValueError):
