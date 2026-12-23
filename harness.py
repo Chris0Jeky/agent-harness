@@ -163,6 +163,7 @@ AUTHORITY_VALUES = {"free", "gated", "human-only"}
 SCAN_PATHS = (
     "AGENTS.md",
     "CLAUDE.md",
+    "GEMINI.md",
     "AGENT_MAP.md",
     ".agent-harness",
     ".agents",
@@ -4712,6 +4713,8 @@ def budget_issues(
     # nothing at all.
     fixed_rows = (
         ("CLAUDE.md", CLAUDE_LINE_CAPS[tier], "rotate detail into linked docs"),
+        # The Gemini CLI's CLAUDE.md, so it takes the same per-tier cap (#596).
+        ("GEMINI.md", CLAUDE_LINE_CAPS[tier], "rotate detail into linked docs"),
         ("AGENTS.md", 80, "move detail to the repo map or domain docs"),
         ("AGENT_MAP.md", 100, "split detail into docs/regions"),
         (
@@ -4765,8 +4768,8 @@ def budget_issues(
     return issues
 
 
-def _pruned_scan_files(root: Path) -> Iterator[Path]:
-    """Yield scannable files under `root`, pruning nested Git checkouts."""
+def _pruned_scan_files(root: Path, skip: Path) -> Iterator[Path]:
+    """Yield scannable files under `root`, pruning nested Git checkouts and `skip`."""
     try:
         if root.is_symlink():
             return
@@ -4800,6 +4803,8 @@ def _pruned_scan_files(root: Path) -> Iterator[Path]:
                         continue
                 except OSError:
                     continue
+                if entry_path == skip:
+                    continue
                 marker = entry_path / ".git"
                 try:
                     nested = marker.is_file() or marker.is_dir() or marker.is_symlink()
@@ -4828,6 +4833,9 @@ def stale_path_issues(repo: Path) -> list[str]:
     needles = ("C:/Users/jekyt", "C:\\Users\\jekyt")
     issues: list[str] = []
     candidates: list[Path] = []
+    # Everything below it is some other checkout's copy. The `.git` marker proves
+    # that for a live worktree, but an orphan has lost its marker (#596).
+    worktrees = repo / ".claude" / "worktrees"
     for raw in SCAN_PATHS:
         path = repo / raw
         if path.is_file():
@@ -4835,7 +4843,7 @@ def stale_path_issues(repo: Path) -> list[str]:
         elif path.is_dir():
             candidates.extend(
                 p
-                for p in _pruned_scan_files(path)
+                for p in _pruned_scan_files(path, worktrees)
                 if p.is_file() and p.stat().st_size <= 1_000_000
             )
     for path in candidates:
@@ -6348,6 +6356,138 @@ def status_doc_findings(repo: Path, tier_data: dict[str, Any]) -> list[dict[str,
     ]
 
 
+# Imports each runtime expands at launch, and how many hops deep. Codex has none.
+# Claude: https://code.claude.com/docs/en/memory
+# Gemini: https://geminicli.com/docs/reference/memport/
+CLAUDE_IMPORT_HOPS = 4
+GEMINI_IMPORT_HOPS = 5
+CHARACTERS_PER_TOKEN = 4
+_MARKDOWN_CODE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,}).*?(?:^ {0,3}(?P=fence)[`~]*\s*$|\Z)"
+    r"|(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)",
+    re.DOTALL | re.MULTILINE,
+)
+_MARKDOWN_IMPORT = re.compile(r"(?<!\S)@((?:\\ |[^\s\\])+)")
+_SCOPED_RULE = re.compile(r"\A---\s*\n(?:(?!---\s*$).*\n)*?paths\s*:", re.MULTILINE)
+
+
+def expanded_instructions(
+    repo: Path, roots: list[PurePosixPath], hops: int
+) -> dict[str, int]:
+    """Characters per repo file a runtime loads from `roots` and their imports.
+
+    An import is counted once, and only when it names a regular file inside the
+    repo: a home-directory import is the operator's state, not the repo's."""
+    base = repo.resolve()
+    sizes: dict[str, int] = {}
+    frontier = [(repo / root).resolve() for root in roots]
+    for hop in range(hops + 1):
+        imported: list[Path] = []
+        for path in frontier:
+            present, error = file_presence(path)
+            if error:
+                raise HarnessError(error)
+            if not present or not path.is_relative_to(base):
+                continue
+            name = path.relative_to(base).as_posix()
+            if name in sizes:
+                continue
+            text = path.read_text(encoding="utf-8")
+            sizes[name] = len(text)
+            if hop == hops:
+                continue
+            for match in _MARKDOWN_IMPORT.finditer(_MARKDOWN_CODE.sub(" ", text)):
+                target = match.group(1).replace("\\ ", " ")
+                if "\x00" not in target and not target.startswith("~"):
+                    imported.append((path.parent / target).resolve())
+        frontier = imported
+    return sizes
+
+
+def standing_instructions(repo: Path) -> dict[str, dict[str, int]]:
+    """Characters per file each runtime loads when a session starts at the root.
+
+    `CLAUDE.local.md`, on-demand files (subdirectories, rules scoped by `paths`,
+    skills) and everything under the home directory are left out: they are the
+    machine's or the task's, not what every session in this repo pays for."""
+    override = PurePosixPath("AGENTS.override.md")
+    agents = PurePosixPath("AGENTS.md")
+    codex = override if file_presence(repo / override)[0] else agents
+    memory = [PurePosixPath("CLAUDE.md"), PurePosixPath(".claude/CLAUDE.md")]
+    if not any(file_presence(repo / name)[0] for name in memory):
+        memory = [agents]  # Claude Code reads AGENTS.md only without a CLAUDE.md
+    rules = repo / ".claude" / "rules"
+    if rules.is_dir():
+        for rule in sorted(rules.rglob("*.md")):
+            if rule.is_file() and not _SCOPED_RULE.match(
+                rule.read_text(encoding="utf-8")
+            ):
+                memory.append(PurePosixPath(rule.relative_to(repo).as_posix()))
+    loaded = {
+        "Codex": expanded_instructions(repo, [codex], 0),
+        "Claude": expanded_instructions(repo, memory, CLAUDE_IMPORT_HOPS),
+        "Gemini": expanded_instructions(
+            repo, [PurePosixPath("GEMINI.md")], GEMINI_IMPORT_HOPS
+        ),
+    }
+    return {runtime: files for runtime, files in loaded.items() if files}
+
+
+def standing_context_findings(
+    repo: Path, tier_data: dict[str, Any]
+) -> list[dict[str, str]]:
+    """Measure `budgets.standing_context_tokens` per runtime (issue #596).
+
+    Over budget is an advisory: the count is an estimate (characters / 4), and
+    the line caps in `budget_issues` stay the hard limit."""
+    check = "standing context vs budgets.standing_context_tokens"
+    budgets = tier_data.get("budgets")
+    budget = (
+        budgets.get("standing_context_tokens") if isinstance(budgets, dict) else None
+    )
+    if budget is None:
+        return []
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
+        return [
+            reality_finding(
+                check,
+                REALITY_UNPROVEN,
+                f"the budget must be a positive integer or null, not {budget!r}",
+            )
+        ]
+    try:
+        loaded = standing_instructions(repo)
+    except (HarnessError, OSError, RuntimeError, ValueError) as exc:
+        return [
+            reality_finding(
+                check, REALITY_UNPROVEN, f"instruction files are unreadable ({exc})"
+            )
+        ]
+    runtimes: dict[tuple[tuple[str, int], ...], list[str]] = {}
+    for runtime, files in loaded.items():
+        runtimes.setdefault(tuple(files.items()), []).append(runtime)
+    findings = []
+    for files, names in runtimes.items():
+        tokens = sum(size for _, size in files) // CHARACTERS_PER_TOKEN
+        over = tokens > budget
+        findings.append(
+            reality_finding(
+                check,
+                REALITY_ADVISORY if over else REALITY_OK,
+                f"{' and '.join(names)} load{'s' if len(names) == 1 else ''} "
+                f"~{tokens} tokens at session start ({', '.join(f for f, _ in files)}), "
+                f"budget {budget}"
+                + (
+                    "; ROTATE: move detail into docs linked by path, which load only "
+                    "when read"
+                    if over
+                    else ""
+                ),
+            )
+        )
+    return findings
+
+
 def human_todo_findings(
     repo: Path, tier: int, tier_data: dict[str, Any]
 ) -> list[dict[str, str]]:
@@ -6823,6 +6963,7 @@ def reality_findings(
     )
     findings.extend(human_todo_findings(repo, tier, tier_data))
     findings.extend(status_doc_findings(repo, tier_data))
+    findings.extend(standing_context_findings(repo, tier_data))
     return findings
 
 
