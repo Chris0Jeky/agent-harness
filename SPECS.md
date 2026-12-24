@@ -99,6 +99,9 @@ This repository's own deltas from the global merge rules:
   `OWNER/REPOSITORY`. It authorizes only an explicit named-branch/`HEAD` push to that remote's
   single matching push URL; it does not authorize a refspec-less or forced push and does not
   disable any other `sensitive_data` rule.
+  `audit` calls the route `ok` only when the dispatcher would accept it: the same push URL
+  configured twice counts as two, and a URL spelling the dispatcher does not parse (an explicit
+  port, `ssh.github.com`) is a MISMATCH that names the spelling to use (issue #225).
 - `status_doc` (optional, issue #247): repo-relative path (or `null`) of the routed "now"/STATUS
   doc. When declared, `audit` holds it to the §3 head budget and reports a missing file as a
   MISMATCH; a non-string, absolute or `..`-escaping value is an audit issue; absent, no check.
