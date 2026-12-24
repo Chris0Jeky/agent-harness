@@ -1079,6 +1079,80 @@ class ProceduralTests(unittest.TestCase):
         # Baseline completions ran over max_turns, so none of them pass.
         self.assertEqual(report["results"]["baseline"]["passed"], 0)
 
+    def test_a_cost_mean_says_how_many_cases_reported_it(self):
+        inputs = self.suite()
+        ids = [c["id"] for c in inputs["cases"]]
+        for case in ids:
+            inputs["baseline"]["outputs"][case].update(tokens=200, seconds=2)
+            inputs["candidate_outputs"]["outputs"][case].update(tokens=5, seconds=0.1)
+        full = run(inputs, gate="offline_eval")["results"]["cost"]
+        self.assertEqual(
+            full["paired"]["tokens"],
+            {"cases": 20, "baseline_mean": 200, "candidate_mean": 5},
+        )
+        # The candidate now reports one cheap case; the baseline's was dear.
+        for case in ids[1:]:
+            for field in ("tokens", "seconds"):
+                del inputs["candidate_outputs"]["outputs"][case][field]
+        inputs["baseline"]["outputs"][ids[0]].update(tokens=4, seconds=0.05)
+        report = run(inputs, gate="offline_eval")
+        cost = report["results"]["cost"]
+        for field in ("tokens", "seconds"):
+            self.assertEqual(cost["baseline"][f"{field}_cases"], 20)
+            self.assertEqual(cost["candidate"][f"{field}_cases"], 1)
+        self.assertEqual(cost["candidate"]["tokens_mean"], 5)
+        # On the one shared case the candidate cost more, not 40 times less.
+        self.assertEqual(
+            cost["paired"],
+            {
+                "tokens": {"cases": 1, "baseline_mean": 4, "candidate_mean": 5},
+                "seconds": {"cases": 1, "baseline_mean": 0.05, "candidate_mean": 0.1},
+            },
+        )
+        block = report["results"]["procedural"]["candidate"]
+        self.assertEqual((block["tokens_mean"], block["tokens_cases"]), (5, 1))
+        self.assertEqual(lc.validate_record(report), [])
+
+    def test_arms_that_never_overlap_have_no_paired_cost(self):
+        inputs = self.suite()
+        for n, case in enumerate(c["id"] for c in inputs["cases"]):
+            silent = "baseline" if n % 2 else "candidate_outputs"
+            del inputs[silent]["outputs"][case]["tokens"]
+        cost = run(inputs, gate="offline_eval")["results"]["cost"]
+        self.assertEqual(cost["baseline"]["tokens_cases"], 10)
+        self.assertEqual(cost["candidate"]["tokens_cases"], 10)
+        self.assertEqual(
+            cost["paired"]["tokens"],
+            {"cases": 0, "baseline_mean": None, "candidate_mean": None},
+        )
+
+    def test_a_missing_or_failed_output_is_absent_from_cost_not_free(self):
+        inputs = self.suite()
+        ids = [c["id"] for c in inputs["cases"]]
+        outputs = inputs["candidate_outputs"]["outputs"]
+        del outputs[ids[1]]
+        outputs[ids[2]] = {"error": "timeout"}
+        outputs[ids[3]] = {"error": "timeout", "tokens": 90000}
+        outputs[ids[4]] = {"completed": True, "tokens": 0}
+        cost = run(inputs, gate="offline_eval")["results"]["cost"]
+        self.assertEqual(cost["candidate"]["tokens_cases"], 18)
+        self.assertEqual(cost["candidate"]["tokens_mean"], (16 * 6000 + 90000 + 0) / 18)
+        self.assertEqual(cost["paired"]["tokens"]["cases"], 18)
+        self.assertEqual(cost["paired"]["tokens"]["baseline_mean"], 9000)
+
+    def test_cost_counts_only_the_selected_cases(self):
+        inputs = load()
+        for variant in ("baseline", "candidate_outputs"):
+            for output in inputs[variant]["outputs"].values():
+                output["tokens"] = 7
+        report = run(inputs)
+        self.assertLess(report["cases"]["evaluated"], report["cases"]["total"])
+        for part in ("baseline", "candidate"):
+            self.assertEqual(
+                report["results"]["cost"][part]["tokens_cases"],
+                report["cases"]["evaluated"],
+            )
+
     def test_procedure_oracle(self):
         def grade(output, **oracle):
             case = {"id": "case_x", "oracle": {"kind": "procedure", **oracle}}

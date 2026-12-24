@@ -46,7 +46,7 @@ contracts = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(contracts)
 
 RUN_SCHEMA = "eval-run/v1"
-TOOL = "agent-harness:scripts/learning_eval.py@2"
+TOOL = "agent-harness:scripts/learning_eval.py@3"
 GATES = ("offline_eval", "replay", "retrieval_regression")
 REGEX_TIMEOUT_SECONDS = 2.0
 REGEX_REPLY_LIMIT_BYTES = 4096
@@ -526,27 +526,49 @@ def _procedural(rows, cases, baseline, candidate_outputs):
             "completion_rate": len(done) / len(runs),
             "turns_mean": _mean(r.get("turns") for r in done),
             "recovery_rate": (sum(recovered) / len(recovered)) if recovered else None,
-            "tokens_mean": _mean(r.get("tokens") for r in runs),
-            "seconds_mean": _mean(r.get("seconds") for r in runs),
+            **_usage(runs),
         }
     return result
 
 
-def _cost(outputs, cases):
-    tokens = [
-        outputs[c["id"]]["tokens"]
-        for c in cases
-        if "tokens" in outputs.get(c["id"], {})
-    ]
-    seconds = [
-        outputs[c["id"]]["seconds"]
-        for c in cases
-        if "seconds" in outputs.get(c["id"], {})
-    ]
-    return {
-        "tokens_mean": sum(tokens) / len(tokens) if tokens else None,
-        "seconds_mean": sum(seconds) / len(seconds) if seconds else None,
+def _usage(runs):
+    """Mean tokens and seconds, each beside the number of cases that reported it.
+
+    Both fields are optional per case, so a mean alone can come from one cheap
+    case out of twenty and read as a saving.
+    """
+    usage = {}
+    for field in ("tokens", "seconds"):
+        seen = [run[field] for run in runs if field in run]
+        usage[f"{field}_mean"] = _mean(seen)
+        usage[f"{field}_cases"] = len(seen)
+    return usage
+
+
+def _cost(baseline, candidate, cases):
+    """Usage of each variant, and of both over the cases where both reported it.
+
+    Only ``paired`` compares like with like; its ``cases`` is the shared
+    denominator, and with none its means are null.
+    """
+    arms = {
+        "baseline": [baseline.get(c["id"], {}) for c in cases],
+        "candidate": [candidate.get(c["id"], {}) for c in cases],
     }
+    cost = {variant: _usage(runs) for variant, runs in arms.items()}
+    cost["paired"] = {}
+    for field in ("tokens", "seconds"):
+        both = [
+            (base[field], cand[field])
+            for base, cand in zip(arms["baseline"], arms["candidate"])
+            if field in base and field in cand
+        ]
+        cost["paired"][field] = {
+            "cases": len(both),
+            "baseline_mean": _mean(base for base, _ in both),
+            "candidate_mean": _mean(cand for _, cand in both),
+        }
+    return cost
 
 
 def _digest(ids):
@@ -769,10 +791,7 @@ def evaluate(
             "by_layer": _breakdown(rows, "layer"),
             "retrieval": retrieval,
             "procedural": _procedural(rows, chosen, baseline, candidate_outputs),
-            "cost": {
-                "baseline": _cost(baseline["outputs"], chosen),
-                "candidate": _cost(candidate_outputs["outputs"], chosen),
-            },
+            "cost": _cost(baseline["outputs"], candidate_outputs["outputs"], chosen),
         },
         "verdict": verdict,
         "gate": None,
