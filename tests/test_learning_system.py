@@ -361,6 +361,71 @@ class CompareTests(unittest.TestCase):
         moved = self.compare(arms(), genome=later_genome)
         self.assertNotEqual(report["id"], moved["id"])
 
+    def test_the_id_binds_the_evidence_behind_the_verdict(self):
+        report = self.compare(arms())
+        self.assertEqual(report["verdict"], "pass")
+
+        def change(field, value):
+            runs = arms()
+            run = next(r for r in runs if r["variant"] == CAND)
+            run[field] = value
+            return runs
+
+        reverted = {"immediate": "merged", "matured": "reverted", "regression": True}
+        correction = {
+            "kind": "owner_correction",
+            "ref": "claude-session:x",
+            "signal": "corrected",
+            "key": "k",
+        }
+        example = arms(1)[0]
+        ledgers = {
+            "outcome": change("outcome", reverted),
+            "feedback": change("feedback", example["feedback"] + [correction]),
+            "cost": change("cost", {**example["cost"], "seconds": 1}),
+        }
+        reports = {name: self.compare(runs) for name, runs in ledgers.items()}
+        # Same run ids and observation times throughout, so only the content differs.
+        for name, runs in ledgers.items():
+            self.assertEqual(
+                [(r["id"], r["observed_at"]) for r in runs],
+                [(r["id"], r["observed_at"]) for r in arms()],
+                name,
+            )
+        self.assertEqual(reports["outcome"]["verdict"], "fail")
+        self.assertEqual(reports["feedback"]["verdict"], "fail")
+        ids = [report["id"]] + [r["id"] for r in reports.values()]
+        self.assertEqual(len(set(ids)), len(ids))
+
+    def test_the_id_binds_which_arm_a_run_was_in(self):
+        runs = arms()
+        swapped = copy.deepcopy(runs)
+        for record in swapped:
+            record["variant"] = BASE if record["variant"] == CAND else CAND
+        self.assertNotEqual(self.compare(runs)["id"], self.compare(swapped)["id"])
+
+    def test_the_id_binds_the_excluded_training_count(self):
+        trained = run("trained", CAND)
+        learned = candidate()
+        learned["evidence"] = learned["evidence"] + [trained["id"]]
+        with_training = ls.compare(
+            arms() + [trained], learned, BASE, CAND, at=AT, genome=genome()
+        )
+        without = ls.compare(arms(), learned, BASE, CAND, at=AT, genome=genome())
+        self.assertEqual(
+            with_training["excluded_training"], without["excluded_training"] + 1
+        )
+        self.assertNotEqual(with_training["id"], without["id"])
+
+    def test_the_id_ignores_input_and_key_order_and_the_report_time(self):
+        report = self.compare(arms())
+        reordered = [dict(reversed(list(r.items()))) for r in reversed(arms())]
+        self.assertEqual(report["id"], self.compare(reordered)["id"])
+        later = ls.compare(
+            arms(), candidate(), BASE, CAND, at="2026-10-01T00:00:00Z", genome=genome()
+        )
+        self.assertEqual({**later, "at": AT}, report)
+
     def test_a_run_cannot_leave_its_arm_when_re_observed(self):
         runs = arms()
         later = copy.deepcopy(next(r for r in runs if r["variant"] == CAND))
