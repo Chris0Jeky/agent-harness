@@ -1,6 +1,8 @@
 # agent-harness
 
-The tier model, shared deny floor, and audit tools for the Codex and Claude repositories in this estate: what a repo is allowed to lose, what an argv line can prove, and whether the hook that claims to enforce it is actually wired.
+Safety rules for coding agents (Codex and Claude Code), and the Python tools that check them. Each repository declares a tier: how much it can afford to lose. A hook script, the deny floor, blocks some irreversible shell commands. The audit tools check whether the declaration and the hook wiring match what is really there, and the replay tool shows what a hook change would allow or block.
+
+It was built for one owner's repositories, which these docs call the estate. The audit and replay tools run from a clone of this repository. They need Python 3.11 or newer and Git, and have nothing to install.
 
 [![CI](https://github.com/Chris0Jeky/agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/Chris0Jeky/agent-harness/actions/workflows/ci.yml)
 [![Pages](https://github.com/Chris0Jeky/agent-harness/actions/workflows/pages.yml/badge.svg)](https://github.com/Chris0Jeky/agent-harness/actions/workflows/pages.yml)
@@ -43,6 +45,8 @@ This checkout declares **T3 / workshop** and `floor_wiring: none`: push and merg
 CI calls `python` on 3.11. The Windows docs use `py -3`. This tree was checked with `python3`. The scripts are the same.
 
 ```bash
+git clone https://github.com/Chris0Jeky/agent-harness.git
+cd agent-harness
 python3 harness.py audit . --offline
 python3 harness.py doctor
 python3 harness.py doctor --repo . --offline
@@ -60,7 +64,7 @@ Seed is write-once. It refuses to overwrite an existing runtime-neutral tier fil
 python3 harness.py seed PATH --tier 2 --sensitive-data --dry-run
 ```
 
-Sync diffs unless you pass `--apply`. `--only` fails closed on an unknown component.
+Sync needs a checkout of the owner's `claude-config` repository, which is private. It diffs unless you pass `--apply`. `--only` fails closed on an unknown component.
 
 ```bash
 python3 harness.py sync-global --config-root PATH/TO/claude-config
@@ -128,7 +132,7 @@ When a PreTool floor is enabled, the supported bootstrap is the exact-CWD TUI pr
 
 Dry-run is the default. `--apply` backs up changed global guidance, shared Claude-home hook bytes, managed skill folders, and reviewed `codex/agents/*.toml` files before replacing them. Stale managed Codex agents are removed only when the deployed bytes still match the last harness-managed version. Default file sync refuses aliased homes, non-regular files, and destinations with multiple hard links, then publishes through a flushed sibling and a rename.
 
-`--only claude-skill:<name>` copies one skill from `<config-root>/skills/<name>` to `<claude-home>/skills/<name>`. `--only bundle:muse-runtime` reads schema 1 from `<config-root>/.agent-harness/sync-global.json` and deploys only the files that manifest names. Rollback is dry-run unless `--apply` is set, and it restores a component only while live and backup digests still match the receipt. [#580](https://github.com/Chris0Jeky/agent-harness/pull/580) adds recovery maps and checks native destination-name collisions; [#587](https://github.com/Chris0Jeky/agent-harness/pull/587) supplies passing native bind-mount refusal and disjoint-success checks. Neither lane promises crash-atomic multi-file writes or exclusion of a concurrent writer. [#523](https://github.com/Chris0Jeky/agent-harness/issues/523) tracks source acceptance.
+`--only claude-skill:<name>` copies one skill from `<config-root>/skills/<name>` to `<claude-home>/skills/<name>`. `--only bundle:muse-runtime` reads schema 1 from `<config-root>/.agent-harness/sync-global.json` and deploys only the files that manifest names. Rollback is dry-run unless `--apply` is set, and it restores a component only while live and backup digests still match the receipt. [#580](https://github.com/Chris0Jeky/agent-harness/pull/580) adds recovery maps and checks native destination-name collisions; [#587](https://github.com/Chris0Jeky/agent-harness/pull/587) supplies passing native bind-mount refusal and disjoint-success checks. Neither lane promises crash-atomic multi-file writes or exclusion of a concurrent writer. [#523](https://github.com/Chris0Jeky/agent-harness/issues/523) records source acceptance and is closed.
 
 Future Codex skill backups go under `<codex-home>/backups/<timestamp>/skills/`, outside the skill root Codex scans. A backup tree that overlaps the skill home is refused. Legacy `<skills-home>/.harness-backups/` copies are left in place.
 
@@ -157,8 +161,8 @@ Changing `dispatch.py` means the smoke matrix, the harness unit tests, an indepe
 | Language | Python. CI is 3.11 on `ubuntu-latest`, `windows-latest`, and `macos-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). `requires-python` is omitted on purpose so Black does not reformat the rest of the tree to a target taken from the replay package. |
 | Runtime deps | None. `harness.py`, `dispatch.py`, and `replay_v0` are stdlib. |
 | Package | setuptools builds only `replay_v0` as `charter-replay`. The console entry is `replay_v0.app:main`. |
-| Dev pins | `black==26.3.1`, `ruff==0.15.13`, `pytest==9.0.3`. Unittest is the CI lane. Pytest is the extra compatibility job `operations-contract`. |
-| CI | Workflow `CI`: `verify`, `replay-package`, `replay-fast`, `replay-lint`, `replay-tests`, `charter-digests`, `recorded-baseline`, `operations-contract`. Actions are pinned to commit SHAs. `verify` is 30 minutes, lint first. |
+| Dev pins | `black==26.3.1`, `ruff==0.15.13`, `pytest==9.0.3`, `PyYAML==6.0.3`. Unittest is the CI lane. Pytest is the extra compatibility job `operations-contract`. |
+| CI | Workflow `CI`: `verify`, `bundle-native-bind`, `replay-package`, `replay-fast`, `replay-lint`, `replay-tests`, `charter-digests`, `recorded-baseline`, `operations-contract`. Actions are pinned to commit SHAs. `verify` runs three parts per OS, each capped at 30 minutes. |
 | Docs | [`scripts/build_docs_site.py`](scripts/build_docs_site.py) stages an allowlist. Pages builds it with `actions/jekyll-build-pages` and checks rendered links. Pull requests build; deploy runs on `main`. |
 | Fixture workflow | [`.github/workflows/bughunt-micro.yml`](.github/workflows/bughunt-micro.yml) runs only when its fixture paths change, and the job is `continue-on-error`. It is not a merge gate. |
 
@@ -171,18 +175,18 @@ Dated write-ups lag that constant. Read them for evidence, then check the consta
 | File | Role | Snapshot it names |
 |---|---|---|
 | [`AGENT_HARNESS_AGENT_BRIEF.md`](AGENT_HARNESS_AGENT_BRIEF.md) | Mission: Policy Lab, Pattern Guard, Doctor, estate operations | Last reviewed 2026-07-30 |
-| [`plans/ACTIVE.md`](plans/ACTIVE.md) | Declared `status_doc`, source maintenance and human gates | Checkpoint 2026-10-29; PR pages own current merge/check status |
-| [`docs/SYSTEM_STATE.md`](docs/SYSTEM_STATE.md) | Capability ledger and evidence vocabulary | Source checkpoint 2026-10-29; historical runtime records archived |
+| [`plans/ACTIVE.md`](plans/ACTIVE.md) | Declared `status_doc`, source maintenance and human gates | Newest entry 2026-12-12; PR pages own current merge/check status |
+| [`docs/SYSTEM_STATE.md`](docs/SYSTEM_STATE.md) | Capability ledger and evidence vocabulary | Source checkpoint 2026-10-29, at floor 1.8.1; historical runtime records archived |
 | [`ROADMAP.md`](ROADMAP.md) | Remaining dependencies and evidence requirements | Checkpoint 2026-10-29; historical epic map archived |
 | [`HUMAN_TODO.md`](HUMAN_TODO.md) | Human gates | Open: H-18 (private-repo Actions billing), H-19 (PyPI trusted publisher for the replay extraction), H-22 (1.8.0 consumer re-trust and canaries) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Measured baselines and what they do not prove | Historical B-series |
 | [`docs/observability/AGENT_LOOP_SPANS.md`](docs/observability/AGENT_LOOP_SPANS.md) | Proposed span contract | No exporter, no merge gate |
 
-H-22 records that floor **1.8.0** was vendored and that several consumer marker PRs merged, with extract-api's adapter proof still open, as of 2026-10-05. That record is about 1.8.0. It is not a runtime proof of 1.8.1. Do not describe a consumer as canaried because this source moved.
+H-22 records that floor **1.8.0** was vendored and that several consumer marker PRs merged, with extract-api's adapter proof still open, as of 2026-10-05. That record is about 1.8.0. It is not a runtime proof of any later version, including 1.8.3. Do not describe a consumer as canaried because this source moved.
 
-`plans/ACTIVE.md` records an owner decision (2026-09-29) that a clean public replay repository may be extracted as `charter-replay` under Apache-2.0, and that PyPI publication is H-19. This repository stays `GPL-3.0-only`. Blueprint-plugin extraction stays deferred. Public replay work does not relicense this tree.
+`plans/ACTIVE.md` records the owner decision (2026-09-29) to extract the replay tool as the public `charter-replay` repository under Apache-2.0. The [October archive](docs/archive/status-2026-10.md) records its v0.1.0 GitHub release. PyPI publication is H-19, still open. This repository stays `GPL-3.0-only`. Blueprint-plugin extraction stays deferred. Public replay work does not relicense this tree.
 
-Near-term source work that those files still name, and that the code has not closed: Doctor correctness follow-ups, bounded Pattern Guard gaps tracked from [`FLOOR_LIMITATIONS.md`](FLOOR_LIMITATIONS.md), and the human rollout in H-22. Integrated measurement beyond the scripts above is not a live gate.
+Work still open is listed in [`ROADMAP.md`](ROADMAP.md#remaining-dependencies): trusted learning evidence, outcome ingestion, frozen dispatcher follow-ups and guarded worktree creation among others. The human rollout is H-22. Integrated measurement beyond the scripts above is not a live gate.
 
 ## Where to read next
 
