@@ -87,5 +87,7 @@
   "scripts/python_checks.py",
   "tests/test_python_checks.py",
   "scripts/test_shards.py",
-  "tests/test_test_shards.py"
+  "tests/test_test_shards.py",
+  "scripts/smoke_parallel.py",
+  "tests/test_smoke_parallel.py"
 ]

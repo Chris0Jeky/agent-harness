@@ -77,7 +77,7 @@ class PartitionTests(unittest.TestCase):
                 "matrix.part == 'smoke'",
             ),
             "Run deny-floor smoke matrix": (
-                "python templates/hooks/smoke_test.py",
+                "python scripts/smoke_parallel.py",
                 "matrix.part == 'smoke'",
             ),
         }
