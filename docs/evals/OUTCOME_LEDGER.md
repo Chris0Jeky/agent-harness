@@ -47,7 +47,8 @@ coordinator's 30-day item pruning and 200-turn window.
 `extract` refuses to replace a ledger when the new one would drop a record, a richer label or a PR
 field that it holds, which is what leaving out `--prior` does. It names an example and exits 2 with
 the old file untouched; `--allow-loss` starts over on purpose. A PR probe that failed never replaces
-an earlier observation.
+what an earlier probe of the same PR established. Not covered: a finding whose first receipt was
+pruned takes its origin (recipe, model) and sightings from the receipts that remain.
 
 Verdicts from coordinator status: `new`/`classified` -> `pending`, `fixing` -> `confirmed`,
 `dropped` -> `refuted`, `deferred` -> `deferred`; any other status is kept in `status_raw` and
@@ -175,6 +176,7 @@ run. The alerts:
 | kind | when |
 |---|---|
 | `prior_lost` | an earlier run left its report, but the ledger is missing or empty |
+| `no_receipts` | the runs root holds no readable receipt, so it may have moved |
 | `unjoined_items` | coordinator items match no receipt |
 | `decided_below_floor` | the decided fraction of the open (`dev`) split is under `--decided-floor` |
 | `unreadable` | a receipt or a coordinator state could not be read |

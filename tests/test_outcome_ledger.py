@@ -1033,6 +1033,91 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(ledger.load_ledger(self.out)[self.id]["pr"]["state"], "MERGED")
 
+    def test_a_failed_probe_without_the_prior_ledger_is_a_loss_too(self):
+        self.run_custody()
+        states = self.home / "states.json"
+        states.write_text(
+            json.dumps(
+                {"schema": ledger.PR_STATES_SCHEMA, "prs": self.down([self.url])}
+            ),
+            encoding="utf-8",
+        )
+        code, output = self.extract("--pr-states", states)  # the item is still live
+        self.assertEqual(code, 2, output)
+        self.assertIn("1 pr_fields", output)
+
+    def test_half_answered_probes_keep_what_was_known_and_take_what_is_new(self):
+        failed_search = {"state": "MERGED", "reverted": None, "error": "rate limit"}
+        gone = {"state": None, "error": "offline"}
+        opened = {"state": "OPEN", "reverted": None}
+        settled = {"state": "MERGED", "reverted": False}
+        for new, old, kept in (
+            (gone, failed_search, True),  # the merge itself is still known
+            (failed_search, opened, False),  # the merge is news
+            (failed_search, settled, True),  # the revert check had an answer
+            (gone, gone, False),
+            (settled, failed_search, False),
+            (gone, None, False),
+        ):
+            with self.subTest(new=new, old=old):
+                self.assertEqual(ledger._says_less(new, old), kept)
+
+    def test_a_new_pr_never_inherits_the_state_of_the_one_before(self):
+        self.run_custody()
+        second = "https://github.com/o/app/pull/8"
+        self.items["w-1"]["pr_url"] = second
+        self.root.coordinator("lane", self.items)
+        report = self.run_custody(fetch=self.down)
+        self.assertEqual(self.kinds(report), ["pr_probes_failed"])
+        kept = ledger.load_ledger(self.out)[self.id]
+        self.assertEqual(kept["pr_url"], second)
+        self.assertIsNone(kept["pr"]["state"])
+
+    def test_an_empty_runs_root_is_an_alert_and_not_a_lost_ledger_later(self):
+        empty = self.root.path.parent / "moved"
+        empty.mkdir()
+        for _ in range(2):
+            report = ledger.custody(empty, self.home, 0.0, OBSERVED, self.merged)
+            self.assertEqual(self.kinds(report), ["no_receipts"])
+        self.assertEqual(self.run_custody()["alerts"], [])
+        before = ledger.load_ledger(self.out)
+        report = ledger.custody(empty, self.home, 0.0, OBSERVED, self.merged)
+        self.assertEqual(self.kinds(report), ["no_receipts"])
+        self.assertEqual(set(ledger.load_ledger(self.out)), set(before))
+
+    def test_a_run_cut_short_repeats_its_alert(self):
+        self.run_custody()
+        for name in ("write_ledger", "metrics"):
+            with self.subTest(cut_at=name):
+                self.out.unlink(missing_ok=True)
+                with mock.patch.object(ledger, name, side_effect=OSError("disk")):
+                    with self.assertRaises(OSError):
+                        self.run_custody()
+                self.assertEqual(self.kinds(self.run_custody()), ["prior_lost"])
+        self.out.unlink()
+        (self.home / "custody.json").write_text("{cut", encoding="utf-8")
+        self.assertEqual(self.kinds(self.run_custody()), ["prior_lost"])
+
+    def test_a_wrong_typed_pr_url_degrades_to_null(self):
+        self.items["w-1"]["pr_url"] = [self.url]
+        self.root.coordinator("lane", self.items)
+        self.assertEqual(self.run_custody()["alerts"], [])
+        self.assertIsNone(ledger.load_ledger(self.out)[self.id]["pr_url"])
+
+    def test_the_ledger_is_never_kept_inside_the_runs_root(self):
+        before = self.root.tree_digest()
+        with self.assertRaisesRegex(ledger.LedgerError, "inside the runs root"):
+            ledger.custody(
+                self.root.path, self.root.path / "l", 0.0, OBSERVED, self.merged
+            )
+        self.assertEqual(self.root.tree_digest(), before)
+
+    def test_the_floor_is_compared_before_rounding(self):
+        block = {"findings": {"confirmed": 99, "refuted": 0, "findings": 2000}}
+        with mock.patch.object(ledger, "metrics", return_value=block):
+            report = self.run_custody(floor=0.05)
+        self.assertEqual(self.kinds(report), ["decided_below_floor"])
+
     def test_each_condition_raises_its_own_alert(self):
         self.root.put("lane", "002", "app--st-bh2", "{not json")
         stray = dict(self.item, claim="nobody reported this", file="b.py", line=1)
