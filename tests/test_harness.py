@@ -1746,6 +1746,185 @@ class HarnessTests(unittest.TestCase):
         self.assertFalse(any("nested" in issue for issue in issues))
         self.assertFalse(any("dir-checkout" in issue for issue in issues))
 
+    def test_stale_path_issues_skips_an_orphaned_worktree(self) -> None:
+        # A removed worktree can leave its files behind without `.git`, so the
+        # nested-checkout marker is gone too (issue #596).
+        repo = self.make_repo()
+        stale = "C:/Users/jekyt/source/repo"
+        for relative in (".claude/worktrees/orphan/a.md", ".claude/kept/b.md"):
+            path = repo / relative
+            path.parent.mkdir(parents=True)
+            path.write_text(f"{stale}\n", encoding="utf-8")
+
+        self.assertEqual(
+            harness.stale_path_issues(repo),
+            [f"{Path('.claude/kept/b.md')} contains a stale jekyt-profile path"],
+        )
+
+    def test_gemini_doc_gets_the_claude_line_cap_and_the_stale_path_scan(self) -> None:
+        repo = self.make_repo()
+        cap = harness.CLAUDE_LINE_CAPS[2]
+        gemini = repo / "GEMINI.md"
+        gemini.write_text("line\n" * cap, encoding="utf-8")
+        self.assertEqual(harness.budget_issues(repo, 2), [])
+        gemini.write_text("line\n" * cap + "C:/Users/jekyt/source\n", encoding="utf-8")
+        self.assertEqual(
+            harness.budget_issues(repo, 2) + harness.stale_path_issues(repo),
+            [
+                f"GEMINI.md: {cap + 1}>{cap} lines; "
+                "ROTATE: rotate detail into linked docs",
+                "GEMINI.md contains a stale jekyt-profile path",
+            ],
+        )
+
+    # --- the declared token budget (issue #596) ------------------------------
+
+    def write_docs(self, docs: dict[str, str]) -> Path:
+        repo = self.make_repo()
+        for name, text in docs.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return repo
+
+    def test_standing_instructions_follow_what_each_runtime_loads(self) -> None:
+        cases = {
+            "Claude reads AGENTS.md only without a CLAUDE.md": (
+                {"AGENTS.md": "a" * 40},
+                {"Codex": {"AGENTS.md": 40}, "Claude": {"AGENTS.md": 40}},
+            ),
+            "a CLAUDE.md replaces it, wherever it lives": (
+                {"AGENTS.md": "a" * 40, ".claude/CLAUDE.md": "c" * 8},
+                {"Codex": {"AGENTS.md": 40}, "Claude": {".claude/CLAUDE.md": 8}},
+            ),
+            "Codex prefers the override and expands no import": (
+                {"AGENTS.md": "a" * 40, "AGENTS.override.md": "@AGENTS.md"},
+                {
+                    "Codex": {"AGENTS.override.md": 10},
+                    "Claude": {"AGENTS.md": 40},
+                },
+            ),
+            "Gemini reads its own file and imports": (
+                {"GEMINI.md": "See @docs/g.md", "docs/g.md": "g" * 5},
+                {"Gemini": {"GEMINI.md": 14, "docs/g.md": 5}},
+            ),
+            "unscoped rules load at launch, scoped ones do not": (
+                {
+                    "CLAUDE.md": "c",
+                    ".claude/rules/all.md": "---\nnote: paths\n---\nr",
+                    ".claude/rules/api/scoped.md": "---\na: 1\npaths:\n  - x\n---\nr",
+                },
+                {"Claude": {"CLAUDE.md": 1, ".claude/rules/all.md": 21}},
+            ),
+        }
+        for name, (docs, expected) in cases.items():
+            with self.subTest(name):
+                repo = self.write_docs(docs)
+                self.assertEqual(harness.standing_instructions(repo), expected)
+                shutil.rmtree(repo)
+
+    def test_imports_are_counted_once_and_only_when_a_runtime_expands_them(
+        self,
+    ) -> None:
+        outside = Path(self.temp.name) / "outside.md"
+        outside.write_text("private", encoding="utf-8")
+        text = (
+            "@docs/a.md @docs/a.md @missing.md @someone me@docs/mail.md\n"
+            f"@~/home.md @../outside.md @{outside.as_posix()} @docs\n"
+            "`@docs/span.md` ``x ` @docs/span.md``\n"
+            "```\n@docs/fence.md\n```\n"
+            "@docs/with\\ space.md\n"
+        )
+        repo = self.write_docs(
+            {
+                "CLAUDE.md": text,
+                "docs/a.md": "@b.md @../CLAUDE.md",
+                "docs/b.md": "b",
+                "docs/with space.md": "s",
+                **{f"docs/{name}.md": "no" for name in ("mail", "span", "fence")},
+            }
+        )
+        self.assertEqual(
+            harness.standing_instructions(repo)["Claude"],
+            {
+                "CLAUDE.md": len(text),
+                "docs/a.md": 19,
+                "docs/with space.md": 1,
+                "docs/b.md": 1,
+            },
+        )
+
+    def test_imports_stop_at_each_runtimes_depth(self) -> None:
+        chain = {f"{n}.md": f"@{n + 1}.md" for n in range(1, 8)}
+        repo = self.write_docs({"CLAUDE.md": "@1.md", "GEMINI.md": "@1.md", **chain})
+        loaded = harness.standing_instructions(repo)
+        self.assertEqual(list(loaded["Claude"])[-1], "4.md")
+        self.assertEqual(list(loaded["Gemini"])[-1], "5.md")
+
+    def test_standing_context_over_budget_is_an_advisory_that_names_the_files(
+        self,
+    ) -> None:
+        repo = self.write_docs({"AGENTS.md": "a" * 4004, "CLAUDE.md": "c" * 4003})
+        findings = harness.standing_context_findings(
+            repo, {"budgets": {"standing_context_tokens": 1000}}
+        )
+        self.assertEqual(
+            [(f["status"], f["detail"]) for f in findings],
+            [
+                (
+                    harness.REALITY_ADVISORY,
+                    "Codex loads ~1001 tokens at session start (AGENTS.md), budget "
+                    "1000; ROTATE: move detail into docs linked by path, which load "
+                    "only when read",
+                ),
+                (
+                    harness.REALITY_OK,
+                    "Claude loads ~1000 tokens at session start (CLAUDE.md), "
+                    "budget 1000",
+                ),
+            ],
+        )
+
+    def test_standing_context_groups_runtimes_that_load_the_same_files(self) -> None:
+        repo = self.write_docs({"AGENTS.md": "a" * 8})
+        (finding,) = harness.standing_context_findings(
+            repo, {"budgets": {"standing_context_tokens": 1}}
+        )
+        self.assertTrue(finding["detail"].startswith("Codex and Claude load ~2 "))
+
+    def test_standing_context_needs_a_measurable_budget_and_readable_files(
+        self,
+    ) -> None:
+        repo = self.write_docs({"AGENTS.md": "a"})
+        for tier_data in ({}, {"budgets": None}, {"budgets": {}}):
+            self.assertEqual(harness.standing_context_findings(repo, tier_data), [])
+        for bad in ("6000", True, 0, -1, 1.5):
+            with self.subTest(budget=bad):
+                (finding,) = harness.standing_context_findings(
+                    repo, {"budgets": {"standing_context_tokens": bad}}
+                )
+                self.assertEqual(finding["status"], harness.REALITY_UNPROVEN)
+        (repo / "AGENTS.md").write_bytes(b"\xff\xfe\x00bad")
+        (finding,) = harness.standing_context_findings(
+            repo, {"budgets": {"standing_context_tokens": 1000}}
+        )
+        self.assertEqual(finding["status"], harness.REALITY_UNPROVEN)
+
+    def test_an_exceeded_token_budget_does_not_fail_the_audit(self) -> None:
+        repo = self.make_repo()
+        self.declare_logical_root(repo)
+        target = repo / ".agent-harness" / "tier.json"
+        tier = json.loads(target.read_text(encoding="utf-8"))
+        tier["budgets"] = {"standing_context_tokens": 1}
+        target.write_text(json.dumps(tier), encoding="utf-8")
+        result = harness.audit_repo(repo, command_runner=lambda *a, **k: (False, ""))
+        self.assertIn(
+            harness.REALITY_ADVISORY,
+            [f["status"] for f in result["reality"] if "standing" in f["check"]],
+        )
+        self.assertEqual(result["issues"], [])
+        self.assertTrue(result["ok"], result["reality"])
+
     def test_stale_path_issues_skips_scan_root_that_is_worktree_file(self) -> None:
         repo = self.make_repo()
         stale = "C:/Users/jekyt/source/repo"

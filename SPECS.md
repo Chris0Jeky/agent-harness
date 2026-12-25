@@ -99,6 +99,13 @@ This repository's own deltas from the global merge rules:
   `OWNER/REPOSITORY`. It authorizes only an explicit named-branch/`HEAD` push to that remote's
   single matching push URL; it does not authorize a refspec-less or forced push and does not
   disable any other `sensitive_data` rule.
+- `budgets.standing_context_tokens` (optional; `null` for none): what one runtime may load when a
+  session starts at the root. `audit` estimates it as characters / 4 for each runtime, over the
+  files that runtime loads: Codex `AGENTS.md` (or `AGENTS.override.md`); Claude `CLAUDE.md` and
+  `.claude/CLAUDE.md` with their `@` imports and the `.claude/rules/` files without `paths`, or
+  `AGENTS.md` when there is no `CLAUDE.md`; Gemini `GEMINI.md` with its imports. Imports outside
+  the repo, `CLAUDE.local.md` and files loaded on demand are not counted. Over budget prints an
+  `advisory`, not a failure; a value that is not a positive integer is UNPROVEN.
 - `status_doc` (optional, issue #247): repo-relative path (or `null`) of the routed "now"/STATUS
   doc. When declared, `audit` holds it to the §3 head budget and reports a missing file as a
   MISMATCH; a non-string, absolute or `..`-escaping value is an audit issue; absent, no check.
@@ -168,6 +175,8 @@ Consequences, all of which the tests pin:
 | Artifact | Cap | On overflow |
 |---|---|---|
 | repo CLAUDE.md | T1 ≤40 / T2 ≤100 / T3+ ≤150 lines | rotate detail to linked docs |
+| GEMINI.md | as CLAUDE.md, per tier | rotate detail to linked docs |
+| files one runtime loads at session start | the declared `standing_context_tokens` (advisory, §2) | move detail into docs linked by path |
 | AGENTS.md (rulebook, T3+) | ≤80 lines | one home per policy; link out |
 | "now"/STATUS doc head (the declared `status_doc`; enforced by `harness.py audit`) | ≤150 lines | rotate to `docs/archive/status-YYYY-MM.md` |
 | MEMORY.md index | ≤30 lines / ≤3KB | fold + prune (Gardener) |
@@ -887,7 +896,8 @@ repository never restates them (BLUEPRINT §5, P2).
 | `schemas/learning/BUNDLE.json`, `compat/FIXTURES.json` | `learning_bundle.py build --bump`, announce on the learning-plane bus; claude-config `schemas/learning` and estate-hub `hub/contracts` re-vendor | with any `schemas/learning` change in this table (the enum or `protected_segments`) |
 | `tests/test_learning_contracts.py` | a record produced by the new runtime validates | with the enum |
 | `schemas/learning/promotion-classes.json` `protected_segments` | add the instruction file the runtime auto-loads, so a learning write to it stays P8 | the runtime auto-loads an instruction file not already listed |
-| `harness.py` `budget_issues` / `SCAN_PATHS` | the instruction file the runtime auto-loads gets a line cap and the stale-path scan | it is not already in `budget_issues` / `SCAN_PATHS` (`GEMINI.md` is not yet: #596) |
+| `harness.py` `budget_issues` / `SCAN_PATHS` | the instruction file the runtime auto-loads gets a line cap and the stale-path scan | it is not already in `budget_issues` / `SCAN_PATHS` |
+| `harness.py` `standing_instructions` | what the runtime loads when a session starts, for the token budget | new runtime only |
 | `harness.py` `sync-global` (`SYNC_GLOBAL_MUSE_BUNDLE` is the only bundle) | a named `bundle:<runtime>-runtime` selector over claude-config's `.agent-harness/sync-global.json`, plus the `--only` parser and the `--rollback-receipt` path, which assume Muse today | the runtime needs deployed files outside the `~/.claude` checkout |
 | `.agent-harness/delegation.json` (this repository's own ceilings) | a key for the runtime | only after claude-config's ceiling schema has one; this repository has no copy of that schema or of the router's publication rules |
 | `templates/hooks/dispatch.py` `--runtime` | nothing: the floor is feature-frozen and specific to Claude and Codex; a runtime without hooks is uncovered, as OpenCode and Muse are | — |
