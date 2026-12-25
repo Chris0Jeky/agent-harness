@@ -27,7 +27,7 @@ _SPEC = importlib.util.spec_from_file_location(
 contracts = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(contracts)
 
-TOOL = "agent-harness:scripts/learning_system.py@4"
+TOOL = "agent-harness:scripts/learning_system.py@5"
 DEFAULT_POLICY = {
     "min_runs": 20,
     "min_matured": 10,
@@ -209,6 +209,9 @@ def compare(
         reasons = _regressions(stats["baseline"], stats["candidate"], policy)
         verdict = "fail" if reasons else "pass"
     at = at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The id covers everything the report states except its timestamp. It binds the
+    # content of each arm's runs, not only their ids: two ledgers can hold the same
+    # run ids and observation times and still disagree on an outcome.
     basis = json.dumps(
         [
             TOOL,
@@ -217,7 +220,11 @@ def compare(
             baseline_variant,
             candidate_variant,
             policy,
-            sorted(r["id"] + r["observed_at"] for runs in arms.values() for r in runs),
+            excluded,
+            {
+                side: sorted(json.dumps(run, sort_keys=True) for run in runs)
+                for side, runs in arms.items()
+            },
         ],
         sort_keys=True,
     )

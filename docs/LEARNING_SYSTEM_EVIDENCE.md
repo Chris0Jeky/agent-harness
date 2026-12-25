@@ -17,6 +17,14 @@ an observational regression, 2 for refused input and 3 for insufficient runs or
 maturity. Callers must read the scope and gate fields rather than treating exit
 0 as permission to promote.
 
+A report's `sys_` id covers everything the report states except its `at`: the tool
+revision, cutoff, candidate, variants, policy, excluded training count, and the full
+content of the runs in each arm. Two ledgers that share run ids and observation times
+but disagree on an outcome, a correction or a cost get different ids. Record order and
+JSON key order do not change the id. Revisions before `learning_system.py@5` bound only
+run ids and observation times, so one of their ids can name conflicting reports. The id
+is a consistency check, not proof of where the runs came from.
+
 The existing chronology filter excludes a run if its claimed start (or terminal
 time when no start is present) or observation precedes the later candidate and
 genome creation time. Training evidence stays excluded. This filter predates the
