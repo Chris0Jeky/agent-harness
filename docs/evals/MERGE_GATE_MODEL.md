@@ -73,7 +73,9 @@ observations: authority (configuration) and ready-for-review (a publish effect).
 
 `check --all-mutants` proves that the checker has teeth. Twenty-three seeded defects must each fail,
 with the expected violation. Each is checked on the size tier it targets (`MUTANT_SIZES`; `large`
-unless listed), which keeps the whole proof to a few minutes; the baseline explores every tier:
+unless listed), and its search stops once it holds the twenty violations of one kind that a report
+shows, which keeps the whole proof under two minutes. The report then says `complete: false`: part of
+a graph can show that a law is broken, never that one holds. The baseline always explores every tier:
 - `no_age_gate`, `stale_review`, `third_round` and `unbounded_fixes`;
 - `merge_on_red`, `retarget_keeps_proof`, `gated_merges` and `draft_merge`;
 - `age_kept_on_push`, `uncounted_review`, `changes_reopen` and `conflict_keeps_review`;
