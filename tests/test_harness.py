@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -9709,6 +9710,107 @@ class RealityCheckTests(unittest.TestCase):
                 result = self.audit(repo, runner)
                 self.assertIn("MISMATCH", self.statuses(result, "remote visibility"))
                 self.assertFalse(result["ok"])
+
+    def publication_audit(self, *rows: str) -> dict[str, object]:
+        """Audit a declared origin -> acme/widgets route over these remote rows."""
+        repo = self.make_repo(
+            sensitive_data=True,
+            public_synthetic_publication={
+                "remote": "origin",
+                "repository": "acme/widgets",
+            },
+        )
+        return self.audit(
+            repo,
+            FakeCommandRunner(
+                {
+                    "remote --verbose": (True, "\n".join(rows)),
+                    "gh repo view": (True, "PUBLIC"),
+                }
+            ),
+        )
+
+    def test_a_repeated_identical_push_url_is_not_an_approved_route(self) -> None:
+        # The floor counts `git remote get-url --push --all` rows, so the same
+        # URL configured twice is two push URLs and the push is refused (#225).
+        push = "origin\thttps://github.com/acme/widgets.git (push)"
+        result = self.publication_audit(GITHUB_REMOTE_OUTPUT, push)
+        self.assertEqual(self.statuses(result, "remote visibility"), ["MISMATCH"])
+        self.assertFalse(result["ok"])
+        self.assertIn("has 2 push URLs", self.details(result))
+        # A repeated push URL on a remote the declaration does not name is no
+        # part of the route.
+        result = self.publication_audit(
+            GITHUB_REMOTE_OUTPUT, *[push.replace("origin", "backup")] * 2
+        )
+        self.assertEqual(
+            sorted(self.statuses(result, "remote visibility")), ["advisory", "ok"]
+        )
+
+    def test_git_lists_a_repeated_push_url_as_two_rows(self) -> None:
+        # The rows above are git's real output, not an invented shape.
+        repo = self.make_repo()
+        url = "https://github.com/acme/widgets.git"
+        for argv in (
+            ["remote", "add", "origin", url],
+            ["remote", "set-url", "--add", "--push", "origin", url],
+            ["remote", "set-url", "--add", "--push", "origin", url],
+        ):
+            subprocess.run(["git", *argv], cwd=repo, check=True)
+        resolved, rows = harness.configured_remote_urls(
+            repo, harness.bounded_command_result, None
+        )
+        self.assertTrue(resolved)
+        self.assertEqual(rows.count(("origin", url, "push")), 2)
+
+    def test_a_publication_url_the_floor_cannot_read_is_a_mismatch(self) -> None:
+        for url, status in (
+            ("ssh://git@github.com:22/acme/widgets.git", "MISMATCH"),
+            ("ssh://git@ssh.github.com:443/acme/widgets.git", "MISMATCH"),
+            ("https://github.com:443/acme/widgets.git", "MISMATCH"),
+            ("ssh://git@github.com/acme/widgets.git", "ok"),
+            ("git@github.com:acme/widgets.git", "ok"),
+        ):
+            with self.subTest(url=url):
+                result = self.publication_audit(
+                    f"origin\t{url} (fetch)", f"origin\t{url} (push)"
+                )
+                self.assertEqual(self.statuses(result, "remote visibility"), [status])
+                self.assertEqual(result["ok"], status == "ok")
+                self.assertEqual(
+                    "does not read this URL spelling" in self.details(result),
+                    status == "MISMATCH",
+                )
+
+    def test_audit_and_floor_agree_on_which_publication_urls_are_readable(self) -> None:
+        # Runs the dispatcher's own parser. If the floor learns one of these
+        # spellings, this fails and audit's exception goes.
+        spec = importlib.util.spec_from_file_location(
+            "dispatch_for_slug_parity",
+            Path(harness.__file__).parent / "templates" / "hooks" / "dispatch.py",
+        )
+        dispatch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dispatch)
+        hosts = ("github.com", "GitHub.com", "ssh.github.com", "gitlab.com")
+        urls = [
+            f"{scheme}://{user}{host}{port}/acme/widgets{suffix}"
+            for scheme in ("https", "http", "git", "ssh")
+            for user in ("", "git@", "user:token@")
+            for host in hosts
+            for port in ("", ":22", ":443")
+            for suffix in ("", ".git")
+        ] + [
+            f"{user}{host}:acme/widgets.git"
+            for user in ("", "git@", "ssh://git@")
+            for host in hosts
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                slug = harness.github_repo_slug(url)
+                self.assertEqual(
+                    harness.floor_reads_publication_url(url),
+                    bool(slug) and dispatch.github_repo_slug(url) == slug,
+                )
 
     def test_a_stale_legacy_declaration_still_binds_the_audit(self) -> None:
         # End-to-end shape of issue #99: the repo declares T1 without the

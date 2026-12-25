@@ -5328,6 +5328,21 @@ def github_repo_slug(remote: str) -> str:
     return ""
 
 
+def floor_reads_publication_url(remote: str) -> bool:
+    """Whether the deny floor can resolve this github.com URL to its repository.
+
+    The dispatcher's `github_repo_slug` is older and narrower than the one above:
+    it knows neither an explicit port nor `ssh.github.com`. It refuses a declared
+    publication push over those spellings, so audit must not call that route ok
+    (#225). A test compares this with the dispatcher's own parser.
+    """
+    return bool(github_repo_slug(remote)) and not re.match(
+        r"^[a-z]+://(?:[^/@]+@)?(?:ssh\.github\.com|github\.com:\d+(?:/|$))",
+        remote.strip(),
+        re.IGNORECASE,
+    )
+
+
 # What `bounded_command_result` / `result_before_deadline` say when a probe never
 # produced an exit status: a timeout, a spawn failure, an unreadable pipe, an
 # expired aggregate budget. Anything else with failure text is a real non-zero
@@ -5453,7 +5468,9 @@ def configured_remote_urls(
         # A row with no direction is git's own default: the same endpoint is
         # both fetched from and pushed to.
         rows.append((parts[0], parts[1], direction if direction else "push"))
-    return True, list(dict.fromkeys(rows))
+    # Repeated rows stay: two identical push URLs are still two push URLs, and
+    # the floor refuses a declared publication route that has more than one.
+    return True, rows
 
 
 def publishing_remote_endpoints(
@@ -5712,11 +5729,13 @@ def sensitive_data_findings(
             )
         ]
     endpoints = publishing_remote_endpoints(remotes, publishing_remote)
-    publication_endpoint_count = (
+    # Count git's own push rows, not the folded endpoints: the floor refuses a
+    # route with a repeated push URL exactly as it refuses two different ones.
+    publication_push_urls = (
         sum(
             1
-            for name, _url, publishes, _note in endpoints
-            if publishes and publication_valid and name == publication["remote"]
+            for name, _url, direction in remotes
+            if direction == "push" and name == publication["remote"]
         )
         if publication_valid
         else 0
@@ -5759,21 +5778,33 @@ def sensitive_data_findings(
             # pushurl — is a normal topology, and hard-failing it with no
             # allowlist and no escape hatch made the only remedy deleting the
             # remote.
-            publication_matches = (
+            declared_route = (
                 publishes
                 and publication_valid
-                and publication_endpoint_count == 1
                 and name == publication["remote"]
                 and slug.casefold() == publication["repository"].casefold()
             )
-            if publication_matches:
+            refusal = ""
+            if declared_route and publication_push_urls > 1:
+                refusal = (
+                    f"the declared publication route has {publication_push_urls} push "
+                    "URLs and the floor accepts exactly one"
+                )
+            elif declared_route and not floor_reads_publication_url(url):
+                refusal = (
+                    "the floor does not read this URL spelling, so it refuses the "
+                    "declared publication push; drop the port or use "
+                    f"git@github.com:{slug}.git"
+                )
+            clauses = "".join(f"; {clause}" for clause in (refusal, note) if clause)
+            if declared_route and not refusal:
                 findings.append(
                     reality_finding(
                         check,
                         REALITY_OK,
                         f"remote {name} {shown} resolves to the explicitly declared "
                         f"public synthetic publication repository {slug} — evidence: "
-                        f"{evidence}" + (f"; {note}" if note else ""),
+                        f"{evidence}{clauses}",
                     )
                 )
             else:
@@ -5783,7 +5814,7 @@ def sensitive_data_findings(
                         REALITY_MISMATCH if publishes else REALITY_ADVISORY,
                         f"flags.sensitive_data is declared true but remote {name} "
                         f"{shown} resolves to the PUBLIC repository {slug} — evidence: "
-                        f"{evidence}" + (f"; {note}" if note else ""),
+                        f"{evidence}{clauses}",
                     )
                 )
         elif visibility in KNOWN_VISIBILITIES:
