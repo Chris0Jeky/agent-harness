@@ -37,6 +37,18 @@ size, clustered inference and policy authority remain separate work under #513;
 this repair does not silently invent a new threshold or count unrelated cases as
 ranked-recall observations.
 
+## Cost and latency
+
+`tokens` and `seconds` are optional on every output, so a mean can rest on one
+cheap case. Each arm therefore reports `tokens_cases` and `seconds_cases`, the
+number of selected cases behind each mean, in `results.cost` and in the
+procedural block. `results.cost.paired` compares the two arms over the cases
+where both reported the field, with that shared count. Use `paired` to claim a
+saving; the per-arm means are descriptive. An output that is missing, or that
+failed without reporting usage, is absent from the count, never zero. No gate
+reads cost, and no minimum coverage is set here: that threshold is a policy
+decision.
+
 ## Regular-expression oracles
 
 Compilation and matching run in a fresh standard-library Python subprocess with
@@ -54,7 +66,7 @@ and a separate ten-second outer watchdog so a broken timeout cannot wedge tests.
 
 ## Report identity and verification
 
-Evaluator identity advances to `agent-harness:scripts/learning_eval.py@2` and is
+Evaluator identity is `agent-harness:scripts/learning_eval.py@3` and is
 included in the derived report ID. The same records evaluated by another tool
 revision therefore do not silently reuse an old report identity. The identity also
 binds the full selected case contracts, including their oracle and input/anchor
