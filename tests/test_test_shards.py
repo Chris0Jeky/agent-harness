@@ -159,6 +159,23 @@ class UnitTests(unittest.TestCase):
         self.assertIn("2 tests in 2 units on 2 processes", output)
         self.assertIn("OK (skipped=1)", output.splitlines()[-1])
 
+    def test_a_module_that_skips_itself_or_prints_at_exit_still_passes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = "import unittest\nraise unittest.SkipTest('not here')\n"
+            (Path(folder) / "test_shard_skips.py").write_text(source, encoding="utf-8")
+            skipped = unittest.TestLoader().discover(folder, pattern="test_*.py")
+        self.assertEqual(shards.units(skipped), {"test_shard_skips": 1})
+        code, output = self.run_units(
+            {
+                "shard_fake_skips": "raise unittest.SkipTest('no')\ndef test_a(self): pass\n",
+                "shard_fake_late": "def test_b(self):\n"
+                "    import atexit; atexit.register(print, 'late')\n",
+            }
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("late", output)
+        self.assertIn("OK (skipped=1)", output.splitlines()[-1])
+
     def test_a_unit_that_fails_crashes_or_loads_short_fails_the_part(self):
         bad = {
             "shard_fake_fails": "def test_one(self): self.fail('no')\n",

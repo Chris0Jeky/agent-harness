@@ -40,15 +40,16 @@ BY_CLASS = (
     "test_floor_posture",
     "test_command_prefixes",
 )
-_FAILED_IMPORT = "unittest.loader._FailedTest."
+# What discovery puts in place of a module that cannot be imported, or skips itself on import.
+_STAND_IN = re.compile(r"unittest\.loader\.(?:_FailedTest|ModuleSkipped)\.")
 FINISHED = "unit finished, tests skipped: "
 
 
 def _module(suite: unittest.TestSuite) -> str | None:
     for test in _tests(suite):
         test_id = test.id()
-        if test_id.startswith(_FAILED_IMPORT):
-            return test_id[len(_FAILED_IMPORT) :]
+        if stand_in := _STAND_IN.match(test_id):
+            return test_id[stand_in.end() :]
         return test_id.split(".", 1)[0]
     return None
 
@@ -89,8 +90,8 @@ def units(suite: unittest.TestSuite) -> dict[str, int]:
     found: dict[str, int] = {}
     for test in _tests(suite):
         test_id = test.id()
-        if test_id.startswith(_FAILED_IMPORT):
-            name = test_id[len(_FAILED_IMPORT) :]
+        if stand_in := _STAND_IN.match(test_id):
+            name = test_id[stand_in.end() :]
         else:
             module, case = test_id.split(".")[:2]
             name = f"{module}.{case}" if module in BY_CLASS else module
@@ -103,7 +104,11 @@ def units(suite: unittest.TestSuite) -> dict[str, int]:
 def run_unit(name: str, expected: int) -> int:
     """Run one unit in this process; the parent's count guards against a partial load."""
     sys.path.insert(1, str(TESTS))
-    suite = unittest.TestLoader().loadTestsFromName(name)
+    try:
+        suite = unittest.TestLoader().loadTestsFromName(name)
+    except unittest.SkipTest as reason:  # discovery counts such a module as one skip
+        print(f"{name} ... skipped {str(reason)!r}\n\n{FINISHED}{expected}")
+        return 0
     if suite.countTestCases() != expected:
         print(
             f"{name}: loaded {suite.countTestCases()} tests, discovery found {expected}",
@@ -127,16 +132,17 @@ def spawn(name: str, expected: int) -> tuple[bool, int, bytes]:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    finished = re.search(rf"^{FINISHED}(\d+)\s*\Z".encode(), done.stdout, re.M)
-    passed = done.returncode == 0 and finished is not None
-    return passed, int(finished[1]) if finished else 0, done.stdout
+    finished = re.findall(rf"^{FINISHED}(\d+)\s*$".encode(), done.stdout, re.M)
+    passed = done.returncode == 0 and bool(finished)
+    return passed, int(finished[-1]) if finished else 0, done.stdout
 
 
 def run_parallel(suite: unittest.TestSuite, jobs: int) -> int:
     started = time.monotonic()
     todo = units(suite)
     failed, skipped = [], 0
-    with ThreadPoolExecutor(jobs) as pool:
+    pool = ThreadPoolExecutor(jobs)
+    try:
         running = {pool.submit(spawn, name, todo[name]): name for name in todo}
         for number, future in enumerate(as_completed(running), 1):
             name = running[future]
@@ -150,6 +156,8 @@ def run_parallel(suite: unittest.TestSuite, jobs: int) -> int:
             sys.stdout.flush()
             sys.stdout.buffer.write(output)
             sys.stdout.flush()
+    finally:
+        pool.shutdown(cancel_futures=True)  # Ctrl-C starts no more units
     print(
         f"\n{suite.countTestCases()} tests in {len(todo)} units on {jobs} processes, "
         f"{time.monotonic() - started:.0f}s: "
