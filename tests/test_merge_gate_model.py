@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts" / "merge_gate_model.py"
+CONTRACT = MODULE.parents[1] / "docs" / "evals" / "MERGE_GATE_MODEL.md"
 spec = importlib.util.spec_from_file_location("merge_gate_model", MODULE)
 model = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(model)
@@ -44,7 +45,33 @@ def enabled(state, event):
 class ExhaustiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.result = model.model_check()
+        cls.graph = model.Graph()
+        cls.result = model.model_check(graph=cls.graph)
+
+    @classmethod
+    def tearDownClass(cls):
+        del cls.graph, cls.result
+
+    def test_the_whole_reachable_graph_is_explored(self):
+        """The baseline is never a prefix: every node is expanded, on every tier."""
+        self.assertTrue(self.result["complete"])
+        self.assertEqual(self.result["states"], len(self.graph.nodes))
+        self.assertEqual(
+            {(state.authority, state.size) for state, _ in self.graph.nodes},
+            {(a, size) for a in model.AUTHORITIES for size in model.SIZES},
+        )
+        for state, obs in self.graph.nodes[-200:]:  # the last nodes reached, too
+            for event in model.EVENTS:
+                raw = model.step(state, event)
+                if raw is not None:
+                    successor = (model.canonical(raw), model.observe(obs, event))
+                    self.assertIn(successor, self.graph._ids)
+
+    def test_the_diagram_names_every_phase_and_matches_the_contract_doc(self):
+        diagram = model.mermaid(self.graph)
+        for phase in self.result["phases"]:
+            self.assertIn(phase, diagram)
+        self.assertIn(diagram, CONTRACT.read_text(encoding="utf-8"))
 
     def test_the_model_satisfies_every_invariant(self):
         self.assertTrue(self.result["ok"], self.result["violations"][:3])
@@ -90,8 +117,7 @@ class ExhaustiveTests(unittest.TestCase):
         self.assertEqual(set(expected), set(model.MUTANTS))
         for mutant, (kind, fragment) in expected.items():
             with self.subTest(mutant=mutant):
-                sizes = model.MUTANT_SIZES.get(mutant, ("large",))
-                result = model.model_check(frozenset({mutant}), sizes)
+                result = model.mutant_check(mutant)
                 self.assertFalse(result["ok"])
                 self.assertTrue(
                     any(
@@ -103,7 +129,7 @@ class ExhaustiveTests(unittest.TestCase):
 
     def test_counterexample_traces_replay_to_the_violation(self):
         mutants = frozenset({"no_age_gate"})
-        result = model.model_check(mutants, ("large",))
+        result = model.mutant_check("no_age_gate")
         violation = next(
             v for v in result["violations"] if v["kind"] == "illegal_merge"
         )
@@ -119,6 +145,20 @@ class ExhaustiveTests(unittest.TestCase):
             "head has not aged three minutes",
             model.merge_violations(state, merged, obs),
         )
+
+    def test_a_search_cut_short_finds_the_same_counterexamples_and_is_never_ok(self):
+        """``enough`` changes how much is explored, not what is found (small tier: seconds)."""
+        for mutant in ("stale_oracle", "lens_replaces_review"):
+            with self.subTest(mutant=mutant):
+                mutants, sizes = frozenset({mutant}), model.MUTANT_SIZES[mutant]
+                full = model.model_check(mutants, sizes)
+                cut = model.mutant_check(mutant)
+                self.assertTrue(full["complete"])
+                self.assertFalse(cut["complete"])
+                self.assertLess(cut["states"], full["states"])
+                self.assertEqual(cut["violations"], full["violations"])
+        clean = model.model_check(sizes=("tiny",), enough=1)
+        self.assertEqual((clean["complete"], clean["ok"]), (True, True))
 
 
 class AbstractionTests(unittest.TestCase):
@@ -418,7 +458,7 @@ class CliTests(unittest.TestCase):
 
     def test_counters_are_checked_on_raw_successors(self):
         """Violations are read from the uncollapsed successor, which terminal collapse would hide."""
-        result = model.model_check(frozenset({"third_round"}), ("large",))
+        result = model.mutant_check("third_round")
         self.assertTrue(
             any(
                 v["kind"] == "state" and "review rounds" in v["detail"]
@@ -435,12 +475,22 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(trace["phases"]), 2)
 
     def test_all_mutants_cli_exits_zero_only_when_every_mutant_is_caught(self):
-        # The exhaustive class proves every mutant; the CLI's wiring needs only one per tier kind.
+        # The exhaustive class proves the model and every mutant; the CLI's wiring needs only one
+        # mutant per tier kind and the smallest tier's baseline.
         subset = {
             name: model.MUTANTS[name] for name in ("no_age_gate", "tiny_skips_checks")
         }
+        real = model.model_check
+
+        def tiny_baseline(mutants=frozenset(), sizes=("tiny",), **kwargs):
+            return real(mutants, sizes, **kwargs)
+
         out = io.StringIO()
-        with mock.patch.object(model, "MUTANTS", subset), redirect_stdout(out):
+        with (
+            mock.patch.object(model, "MUTANTS", subset),
+            mock.patch.object(model, "model_check", tiny_baseline),
+            redirect_stdout(out),
+        ):
             code = model.main(["check", "--all-mutants"])
         self.assertEqual(code, 0)
         self.assertTrue(all(json.loads(out.getvalue())["mutants_caught"].values()))
@@ -449,17 +499,6 @@ class CliTests(unittest.TestCase):
             code = model.main(["ladder", "--all-mutants"])
         self.assertEqual(code, 0)
         self.assertTrue(all(json.loads(out.getvalue())["mutants_caught"].values()))
-
-    def test_diagram_names_every_phase(self):
-        diagram = model.mermaid()
-        for phase in (
-            "Candidate",
-            "MergeReady",
-            "Merged",
-            "DeadLetter",
-            "OwnerBlocked",
-        ):
-            self.assertIn(phase, diagram)
 
 
 if __name__ == "__main__":

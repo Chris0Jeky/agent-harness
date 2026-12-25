@@ -36,7 +36,7 @@ Contract: docs/evals/MERGE_GATE_MODEL.md.
 """
 
 import argparse
-from collections import defaultdict, deque
+from collections import defaultdict
 import json
 import random
 import sys
@@ -47,6 +47,7 @@ MAX_FIXES = 3  # global law 8: three genuinely different attempts at a red check
 MAX_REFRESHES = 3  # base churn beyond this parks rather than looping
 MAX_REVIEW_ROUNDS = 2  # global law 3d
 AGE_MINUTES = 3  # global law 3f
+REPORTED = 20  # violations a report carries; a mutant's search stops there
 
 AUTHORITIES = ("free", "gated", "human-only", "none")
 # Global law 3g's size tiers, measured over changed lines outside tests (claude-config
@@ -592,71 +593,106 @@ def canonical(s):
 
 
 class Graph:
-    """Reachable (canonical state, observer) nodes: the table in product with its observer."""
+    """Reachable (canonical state, observer) nodes: the table in product with its observer.
 
-    def __init__(self, mutants=frozenset(), authorities=AUTHORITIES, sizes=SIZES):
-        self.parent = {}
-        self.edges = defaultdict(list)
-        self.merges = []  # (node, raw successor): the table step into Merged
+    A node is its index in ``nodes``, in breadth-first order, so the checks below walk integers
+    instead of hashing two wide tuples per edge. ``enough`` stops the search once that many
+    violations of one kind are in hand: the graph is then a prefix of the full one, which can
+    show that a law is broken but never that one holds.
+    """
+
+    def __init__(
+        self, mutants=frozenset(), authorities=AUTHORITIES, sizes=SIZES, enough=None
+    ):
+        self.nodes = []  # (canonical state, observer)
+        self.parent = []  # per node: (parent, event), or None for an initial node
+        self.depth = []  # per node: the length of its trace
+        self.edges = []  # per node: [(event, successor)]
+        self.merges = []  # nodes with a table step into Merged
+        self.illegal_merges = []  # (node, reason) for each merge the laws forbid
         self.raw_violations = []  # (node, reason) seen on a successor before collapsing
-        queue = deque()
+        self.complete = True
+        self._ids = {}
         for authority in authorities:
             for size in sizes:
-                start = (initial(authority, size), Observer())
-                self.parent[start] = None
-                queue.append(start)
-        while queue:
-            node = queue.popleft()
-            state, obs = node
-            for event in EVENTS:
-                raw = step(state, event, mutants)
-                if raw is None:
-                    continue  # disabled
-                if raw.phase == "Merged" and state.phase != "Merged":
-                    self.merges.append((node, raw))
-                for reason in state_violations(raw):
-                    self.raw_violations.append((node, f"{reason} after {event}"))
-                successor = (canonical(raw), observe(obs, event))
-                if successor == node:
-                    continue  # a state-preserving no-op
+                self._reach((initial(authority, size), Observer()), None, 0)
+        node = 0
+        while node < len(self.nodes):  # _reach appends, so this is the queue
+            if enough and enough <= max(
+                len(self.raw_violations), len(self.illegal_merges)
+            ):
+                self.complete = False
+                break
+            self._expand(node, mutants)
+            node += 1
+
+    def _reach(self, node, parent, depth):
+        """The index of ``node``, added on first sight."""
+        index = self._ids.setdefault(node, len(self.nodes))
+        if index == len(self.nodes):
+            self.nodes.append(node)
+            self.parent.append(parent)
+            self.depth.append(depth)
+            self.edges.append([])
+        return index
+
+    def _expand(self, node, mutants):
+        state, obs = self.nodes[node]
+        for event in EVENTS:
+            raw = step(state, event, mutants)
+            if raw is None:
+                continue  # disabled
+            if raw.phase == "Merged" and state.phase != "Merged":
+                self.merges.append(node)
+                reasons = merge_violations(state, raw, obs)
+                if reasons:
+                    self.illegal_merges.append((node, "; ".join(reasons)))
+            for reason in state_violations(raw):
+                self.raw_violations.append((node, f"{reason} after {event}"))
+            successor = self._reach(
+                (canonical(raw), observe(obs, event)),
+                (node, event),
+                self.depth[node] + 1,
+            )
+            if successor != node:  # else a state-preserving no-op
                 self.edges[node].append((event, successor))
-                if successor not in self.parent:
-                    self.parent[successor] = (node, event)
-                    queue.append(successor)
 
     def trace(self, node):
+        state, _ = self.nodes[node]
         events = []
         while self.parent[node] is not None:
             node, event = self.parent[node]
             events.append(event)
-        return node[0].authority, node[0].size, events[::-1]
+        return state.authority, state.size, events[::-1]
 
 
 def _cycles(graph):
-    """Strongly connected components with more than one state (iterative Tarjan)."""
-    index, low, on_stack, stack, found = {}, {}, set(), [], []
+    """Strongly connected components with more than one node (iterative Tarjan)."""
+    size = len(graph.nodes)
+    index, low, on_stack = [-1] * size, [0] * size, bytearray(size)
+    stack, found = [], []
     counter = 0
-    for root in graph.parent:
-        if root in index:
+    for root in range(size):
+        if index[root] >= 0:
             continue
         work = [(root, iter(graph.edges[root]))]
         index[root] = low[root] = counter
         counter += 1
         stack.append(root)
-        on_stack.add(root)
+        on_stack[root] = True
         while work:
             node, successors = work[-1]
             advanced = False
             for _, nxt in successors:
-                if nxt not in index:
+                if index[nxt] < 0:
                     index[nxt] = low[nxt] = counter
                     counter += 1
                     stack.append(nxt)
-                    on_stack.add(nxt)
+                    on_stack[nxt] = True
                     work.append((nxt, iter(graph.edges[nxt])))
                     advanced = True
                     break
-                if nxt in on_stack:
+                if on_stack[nxt]:
                     low[node] = min(low[node], index[nxt])
             if advanced:
                 continue
@@ -667,7 +703,7 @@ def _cycles(graph):
                 component = []
                 while True:
                     member = stack.pop()
-                    on_stack.discard(member)
+                    on_stack[member] = False
                     component.append(member)
                     if member == node:
                         break
@@ -676,12 +712,58 @@ def _cycles(graph):
     return found
 
 
-def model_check(mutants=frozenset(), sizes=SIZES):
-    graph = Graph(mutants, sizes=sizes)
+def _whole_graph_checks(graph, sizes, add):
+    """Liveness, no unbounded cycle and no trap: ``add(kind, node, detail)`` for each breach."""
+    nodes = range(len(graph.nodes))
+    merging = {
+        (state.authority, state.size)
+        for state, _ in (graph.nodes[node] for node in graph.merges)
+    }
+    for size in sizes:  # free authority must be able to merge at every size tier
+        if ("free", size) not in merging:
+            start = graph.nodes.index((initial("free", size), Observer()))
+            add("liveness", start, f"free authority can never merge a {size} change")
+    for component in _cycles(graph):
+        add(
+            "unbounded_cycle",
+            min(component, key=graph.depth.__getitem__),
+            f"{len(component)} states repeat with no counter progress",
+        )
+    settled = [
+        state.phase in TERMINAL or state.phase in WAITING_ON_OWNER
+        for state, _ in graph.nodes
+    ]
+    reverse = [[] for _ in nodes]
+    for node in nodes:
+        for _, successor in graph.edges[node]:
+            reverse[successor].append(node)
+    frontier = [node for node in nodes if settled[node]]
+    while frontier:
+        for previous in reverse[frontier.pop()]:
+            if not settled[previous]:
+                settled[previous] = True
+                frontier.append(previous)
+    trapped = [node for node in nodes if not settled[node]]
+    if trapped:
+        add(
+            "trap",
+            min(trapped, key=graph.depth.__getitem__),
+            "cannot reach a terminal state",
+        )
+
+
+def model_check(mutants=frozenset(), sizes=SIZES, enough=None, graph=None):
+    """Check every law on the reachable graph (or on ``graph``, when it is already built).
+
+    ``enough`` is for a table expected to fail: see ``Graph``. A search it cuts short reports
+    ``complete: false`` and is never ``ok``.
+    """
+    if graph is None:
+        graph = Graph(mutants, sizes=sizes, enough=enough)
     violations = []
 
-    def add(kind, state, detail):
-        authority, size, events = graph.trace(state)
+    def add(kind, node, detail):
+        authority, size, events = graph.trace(node)
         violations.append(
             {
                 "kind": kind,
@@ -694,57 +776,30 @@ def model_check(mutants=frozenset(), sizes=SIZES):
 
     for node, reason in graph.raw_violations:
         add("state", node, reason)
-    for node, successor in graph.merges:
-        reasons = merge_violations(node[0], successor, node[1])
-        if reasons:
-            add("illegal_merge", node, "; ".join(reasons))
-    for size in sizes:  # free authority must be able to merge at every size tier
-        if not any(
-            node[0].authority == "free" and node[0].size == size
-            for node, _ in graph.merges
-        ):
-            add(
-                "liveness",
-                (initial("free", size), Observer()),
-                f"free authority can never merge a {size} change",
-            )
-    for component in _cycles(graph):
-        entry = min(component, key=lambda s: len(graph.trace(s)[2]))
-        add(
-            "unbounded_cycle",
-            entry,
-            f"{len(component)} states repeat with no counter progress",
-        )
-    settled = {n for n in graph.parent if n[0].phase in TERMINAL | WAITING_ON_OWNER}
-    reverse = defaultdict(list)
-    for state, edges in graph.edges.items():
-        for _, successor in edges:
-            reverse[successor].append(state)
-    frontier = deque(settled)
-    while frontier:
-        for previous in reverse[frontier.popleft()]:
-            if previous not in settled:
-                settled.add(previous)
-                frontier.append(previous)
-    trapped = [s for s in graph.parent if s not in settled]
-    if trapped:
-        add(
-            "trap",
-            min(trapped, key=lambda s: len(graph.trace(s)[2])),
-            "cannot reach a terminal state",
-        )
-    phases = sorted({n[0].phase for n in graph.parent})
+    for node, reasons in graph.illegal_merges:
+        add("illegal_merge", node, reasons)
+    if graph.complete:  # the rest are claims about the whole graph
+        _whole_graph_checks(graph, sizes, add)
+    phases = sorted({state.phase for state, _ in graph.nodes})
     merges = len(graph.merges)
     return {
         "mutants": sorted(mutants),
-        "states": len(graph.parent),
-        "transitions": sum(len(e) for e in graph.edges.values()),
+        "complete": graph.complete,
+        "states": len(graph.nodes),
+        "transitions": sum(len(e) for e in graph.edges),
         "merge_edges": merges,
         "phases": phases,
-        "ok": not violations,
-        "violations": violations[:20],
+        "ok": graph.complete and not violations,
+        "violations": violations[:REPORTED],
         "violation_count": len(violations),
     }
+
+
+def mutant_check(name):
+    """Check a seeded defect on its own tier, stopping at the violations a report shows."""
+    return model_check(
+        frozenset({name}), MUTANT_SIZES.get(name, ("large",)), enough=REPORTED
+    )
 
 
 # -- global law 4's impact ladder ------------------------------------------------
@@ -912,14 +967,15 @@ def random_traces(
         }
 
 
-def mermaid():
+def mermaid(graph=None):
     """Phase-level diagram of the reachable graph, for the contract doc."""
-    graph = Graph()
+    graph = graph or Graph()
     edges = defaultdict(set)
-    for (state, _), out in graph.edges.items():
-        for event, (successor, _) in out:
-            if successor.phase != state.phase:
-                edges[(state.phase, successor.phase)].add(event)
+    for (state, _), out in zip(graph.nodes, graph.edges):
+        for event, successor in out:
+            target = graph.nodes[successor][0].phase
+            if target != state.phase:
+                edges[(state.phase, target)].add(event)
     lines = ["stateDiagram-v2", "  [*] --> Candidate"]
     for (source, target), events in sorted(edges.items()):
         lines.append(f"  {source} --> {target}: {', '.join(sorted(events))}")
@@ -954,12 +1010,7 @@ def main(argv=None):
     if args.command == "check":
         if args.all_mutants:
             baseline = model_check()
-            caught = {
-                name: not model_check(
-                    frozenset({name}), MUTANT_SIZES.get(name, ("large",))
-                )["ok"]
-                for name in sorted(MUTANTS)
-            }
+            caught = {name: not mutant_check(name)["ok"] for name in sorted(MUTANTS)}
             result = {
                 "model_ok": baseline["ok"],
                 "states": baseline["states"],
