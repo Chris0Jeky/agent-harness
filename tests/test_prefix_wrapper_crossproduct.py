@@ -51,10 +51,10 @@ is what this module measures; the inner program's runtime behaviour is not.
 The deny-direction check count is also softer than it looks, and the number is not left
 to speak for itself. Nine enforced shapes (systemd-run, chroot, unshare, nsenter,
 runuser, su-c, xargs, find-exec, for-block-iex) deny essentially any payload, so roughly
-8,600 of those checks pass tautologically; and across all 71 enforced shapes, between 3
+8,600 of those checks pass tautologically; and across all 72 enforced shapes, between 3
 and 19 of each charter probe's denies come from a blanket opacity or privilege rule
 rather than from the rule the probe is named for. `CHARTER_RULE_DENY_PAIRS` and
-`DenyReasonTests` record and guard the part that is real — 569 (probe, shape) pairs — by
+`DenyReasonTests` record and guard the part that is real — 578 (probe, shape) pairs — by
 comparing each deny's reason against the reason the BARE command produces; the floor
 carries no rule IDs yet (#26), so the bare reason is the closest available identity for a
 rule. That record is a SET and not a count (issue #110): a per-probe integer asserted
@@ -553,6 +553,12 @@ PREFIX_SHAPES = [
     Shape("redirect-dup-split", PREFIX, "2>& 1 <CMD>"),
     Shape("redirect-input", PREFIX, "< in.txt <CMD>"),
     Shape("redirect-herestring", PREFIX, "<<< data <CMD>"),
+    Shape(
+        "redirect-process-substitution",
+        PREFIX,
+        "< <(echo data) <CMD>",
+        scope=POSIX_SCOPE,
+    ),
     Shape("redirect-quoted-single", PREFIX, "> 'out file.txt' <CMD>"),
     Shape("redirect-quoted-double", PREFIX, '> "out file.txt" <CMD>'),
     Shape("redirect-quoted-glued", PREFIX, ">'out file.txt' <CMD>"),
@@ -1186,6 +1192,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1249,6 +1256,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1314,6 +1322,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1373,6 +1382,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1434,6 +1444,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1501,6 +1512,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1566,6 +1578,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1636,6 +1649,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -1706,6 +1720,7 @@ CHARTER_RULE_DENY_PAIRS = {
         "redirect-herestring",
         "redirect-input",
         "redirect-pair",
+        "redirect-process-substitution",
         "redirect-quoted-double",
         "redirect-quoted-glued",
         "redirect-quoted-single",
@@ -3096,7 +3111,7 @@ class DenyReasonTests(CrossProductBase):
             self.fail("\n\n".join(messages))
 
     def _corrected_record(self, losses, gains) -> str:
-        """The replacement literal, so nobody hand-edits 569 lines of pinned data."""
+        """The replacement literal, so nobody hand-edits 578 lines of pinned data."""
         drifted = {probe for probe, *_rest in losses} | {
             probe for probe, *_rest in gains
         }
