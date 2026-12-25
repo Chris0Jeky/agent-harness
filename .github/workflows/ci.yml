@@ -68,7 +68,7 @@ jobs:
         if: matrix.part == 'smoke'
 
       - name: Run deny-floor smoke matrix
-        run: python templates/hooks/smoke_test.py
+        run: python scripts/smoke_parallel.py
         if: matrix.part == 'smoke'
 
   bundle-native-bind:
