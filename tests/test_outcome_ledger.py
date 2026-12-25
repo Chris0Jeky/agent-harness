@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts" / "outcome_ledger.py"
 spec = importlib.util.spec_from_file_location("outcome_ledger", MODULE)
@@ -909,6 +910,164 @@ class FetchTests(unittest.TestCase):
         )
         self.assertEqual(prs["https://github.com/o/r/pull/1"]["state"], None)
         self.assertIn("403", prs["https://github.com/o/r/pull/1"]["error"])
+
+
+class CustodyTests(unittest.TestCase):
+    """Issue #600: labels the swarm prunes are kept, and losing them is never silent."""
+
+    def setUp(self):
+        self.root = Root()
+        self.addCleanup(self.root.cleanup)
+        self.home = self.root.path.parent / "ledger"
+        self.out = self.home / "ledger.jsonl"
+        self.url = "https://github.com/o/app/pull/7"
+        raw = finding("leaks a handle")
+        self.id = f"lane/{fid('app', raw)}"
+        self.root.put("lane", "001", "app--st-bh1", receipt(findings=[raw]))
+        self.item = {"kind": "finding", "repo": "app", "status": "fixing"}
+        self.items = {
+            fid("app", raw): self.item,
+            "w-1": {
+                "kind": "worktree",
+                "finding": fid("app", raw),
+                "status": "published",
+                "pr_url": self.url,
+            },
+        }
+        self.root.coordinator("lane", self.items)
+
+    def merged(self, urls):
+        return {
+            url: {
+                "state": "MERGED",
+                "merged_at": "2026-09-01T00:00:00+00:00",
+                "reverted": False,
+                "revert_url": None,
+                "observed_at": OBSERVED,
+            }
+            for url in urls
+        }
+
+    def down(self, urls):
+        return {url: {"state": None, "error": "offline"} for url in urls}
+
+    def run_custody(self, floor=0.0, fetch=None):
+        return ledger.custody(
+            self.root.path, self.home, floor, OBSERVED, fetch or self.merged
+        )
+
+    def kinds(self, report):
+        return [alert["kind"] for alert in report["alerts"]]
+
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = ledger.main([str(arg) for arg in argv])
+        return code, out.getvalue() + err.getvalue()
+
+    def extract(self, *extra):
+        return self.cli(
+            "extract", "--runs-root", self.root.path, "--out", self.out, *extra
+        )
+
+    def test_a_pruned_label_survives_every_later_run(self):
+        first = self.run_custody()
+        self.assertEqual((first["first_run"], first["alerts"]), (True, []))
+        self.root.coordinator("lane", {})  # the coordinator pruned the decided item
+        second = self.run_custody()
+        self.assertEqual((second["first_run"], second["alerts"]), (False, []))
+        kept = ledger.load_ledger(self.out)[self.id]
+        self.assertEqual(kept["verdict"], "confirmed")
+        self.assertEqual(kept["pr"]["state"], "MERGED")
+
+    def test_extract_without_the_ledger_it_replaces_is_refused(self):
+        """The prior-loss drill: leaving --prior out is caught, and nothing is written."""
+        self.run_custody()
+        self.root.coordinator("lane", {})
+        before = self.out.read_bytes()
+        code, output = self.extract()
+        self.assertEqual(code, 2, output)
+        self.assertIn("1 labels", output)
+        self.assertIn(self.id, output)
+        self.assertEqual(self.out.read_bytes(), before)
+        self.assertEqual(self.extract("--prior", self.out)[0], 0)
+        self.assertEqual(self.extract("--allow-loss")[0], 0)
+        self.assertIsNone(ledger.load_ledger(self.out)[self.id]["pr_url"])
+
+    def test_a_whole_record_the_swarm_deleted_counts_as_a_loss(self):
+        self.run_custody()
+        existing = ledger.load_ledger(self.out)
+        self.assertEqual(ledger.losses({}, existing), {"records": sorted(existing)})
+        self.assertEqual(ledger.losses(existing, existing), {})
+
+    def test_a_live_item_may_lower_its_own_label(self):
+        self.run_custody()
+        existing = ledger.load_ledger(self.out)
+        reopened = dict(existing[self.id], status_raw="new", verdict="pending")
+        self.assertEqual(
+            ledger.losses(dict(existing, **{self.id: reopened}), existing), {}
+        )
+
+    def test_a_ledger_that_vanished_between_runs_is_an_alert(self):
+        self.run_custody()
+        self.out.unlink()
+        self.assertEqual(self.kinds(self.run_custody()), ["prior_lost"])
+        self.out.write_text("", encoding="utf-8")
+        self.assertEqual(self.kinds(self.run_custody()), ["prior_lost"])
+
+    def test_a_failed_probe_never_replaces_an_observed_pr_state(self):
+        self.run_custody()
+        report = self.run_custody(fetch=self.down)
+        self.assertEqual(self.kinds(report), ["pr_probes_failed"])
+        self.assertIn("1 of 1 PRs", report["alerts"][0]["detail"])
+        self.assertEqual(ledger.load_ledger(self.out)[self.id]["pr"]["state"], "MERGED")
+        # the same through the three separate commands
+        states = self.home / "states.json"
+        states.write_text(
+            json.dumps(
+                {"schema": ledger.PR_STATES_SCHEMA, "prs": self.down([self.url])}
+            ),
+            encoding="utf-8",
+        )
+        code, output = self.extract("--prior", self.out, "--pr-states", states)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(ledger.load_ledger(self.out)[self.id]["pr"]["state"], "MERGED")
+
+    def test_each_condition_raises_its_own_alert(self):
+        self.root.put("lane", "002", "app--st-bh2", "{not json")
+        stray = dict(self.item, claim="nobody reported this", file="b.py", line=1)
+        self.root.coordinator("lane", dict(self.items, **{"f-0000000000": stray}))
+        report = self.run_custody()
+        self.assertEqual(self.kinds(report), ["unjoined_items", "unreadable"])
+        self.assertIn("1 coordinator items", report["alerts"][0]["detail"])
+        self.assertIn("result.json", report["alerts"][1]["detail"])
+
+    def test_the_decided_floor_is_compared_with_the_open_split(self):
+        for n in range(30):  # undecided findings in a lane nobody triages
+            self.root.put(
+                "idle",
+                f"{n:03}",
+                "app--st-bh1",
+                receipt(findings=[finding(f"claim number {n}", file=f"src/{n}.py")]),
+            )
+        report = self.run_custody(floor=0.5)
+        self.assertEqual(self.kinds(report), ["decided_below_floor"])
+        self.assertLess(report["decided_fraction"], 0.5)
+        self.assertEqual(self.run_custody(floor=0.0)["alerts"], [])
+
+    def test_the_command_exits_three_on_an_alert_and_leaves_its_report(self):
+        self.run_custody()
+        self.out.unlink()
+        with mock.patch.object(ledger, "fetch_pr_states", self.merged):
+            args = ("--runs-root", self.root.path, "--dir", self.home)
+            code, output = self.cli("custody", *args, "--decided-floor", "0")
+            self.assertEqual(code, 3, output)
+            self.assertEqual(
+                json.loads((self.home / "custody.json").read_text("utf-8")),
+                json.loads(output),
+            )
+            self.assertEqual(self.cli("custody", *args, "--decided-floor", "0")[0], 0)
+            self.assertEqual(self.cli("custody", *args, "--decided-floor", "2")[0], 2)
 
 
 class CliTests(unittest.TestCase):

@@ -44,6 +44,11 @@ states are re-joined after the merge so carried PR URLs are observed too. A reco
 digest in `supersedes`. Reusing `--prior` on every run is what makes the ledger outlive the
 coordinator's 30-day item pruning and 200-turn window.
 
+`extract` refuses to replace a ledger when the new one would drop a record, a richer label or a PR
+field that it holds, which is what leaving out `--prior` does. It names an example and exits 2 with
+the old file untouched; `--allow-loss` starts over on purpose. A PR probe that failed never replaces
+an earlier observation.
+
 Verdicts from coordinator status: `new`/`classified` -> `pending`, `fixing` -> `confirmed`,
 `dropped` -> `refuted`, `deferred` -> `deferred`; any other status is kept in `status_raw` and
 labelled `unknown`, never guessed. An item already pruned from the table recovers its verdict
@@ -153,6 +158,30 @@ py -3 scripts\outcome_ledger.py fetch-pr-states --ledger "$L\ledger.jsonl" --out
 py -3 scripts\outcome_ledger.py extract --runs-root "<swarm-runs-root>" --out "$L\ledger.jsonl" --prior "$L\ledger.jsonl" --pr-states "$L\pr-states.json"
 py -3 scripts\outcome_ledger.py metrics --ledger "$L\ledger.jsonl"
 ```
+
+## Custody: the scheduled run
+
+`custody` is the whole cycle in one command, for a scheduler on the owner's machine. It always
+carries its own previous ledger, observes PR states, and writes `ledger.jsonl`, `pr-states.json` and
+`custody.json` (the report) in `--dir`.
+
+```powershell
+py -3 scripts\outcome_ledger.py custody --runs-root "<swarm-runs-root>" --dir $L --decided-floor 0.05
+```
+
+It exits 0 when there is nothing to look at, 3 when `alerts` is not empty and 2 when it refused to
+run. The alerts:
+
+| kind | when |
+|---|---|
+| `prior_lost` | an earlier run left its report, but the ledger is missing or empty |
+| `unjoined_items` | coordinator items match no receipt |
+| `decided_below_floor` | the decided fraction of the open (`dev`) split is under `--decided-floor` |
+| `unreadable` | a receipt or a coordinator state could not be read |
+| `pr_probes_failed` | GitHub did not answer for some PRs; their earlier state is kept |
+
+The floor is the owner's number, so it has no default. Scheduling the command and routing exit 3 to
+the estate inbox happen on that machine and are not part of this repository.
 
 ## First baseline (B-015, 2026-09-27)
 
