@@ -9,7 +9,7 @@ Rules (ids are stable; the JSON names them):
 
 - ``banned-model``: a banned model id (superseded Codex Sol/Astra ids, Haiku 4.x, any Fable
   but 5.2, the bare ``fable``/``haiku`` alias as a pin) in config, frontmatter or a living doc.
-- ``retired-model``: a retired model (Sonnet, Opus before 5.5, GPT-5.6 Luna and older, the Spark
+- ``retired-model``: a retired model (Sonnet before 5.6, Opus before 5.5, GPT-5.6 Luna and older, the Spark
   contributor). GPT-6 Luna is the small-tier pool's last resort, never a finding; the pool that
   replaces GPT-5.6 Luna is in claude-config ``docs/laws/routing.md``.
 - ``merge-route``: an instruction naming a merge route other than ``estate_merge.py``
@@ -256,9 +256,10 @@ BANNED_MODELS = (
 )
 RETIRED_MODELS = (
     (
-        "Sonnet (retired 2026-12-06)",
+        # Sonnet 5.6 came back as builder and reviewer (owner 2026-12-22).
+        "Sonnet before 5.6 (retired 2026-12-06)",
         re.compile(
-            r"(?<![\w.])claude-sonnet-\d[\w.-]*|\bSonnet\s+[3-5](?:\.\d+)?\b",
+            r"(?<![\w.])(?:claude-sonnet-(?!5[-.](?:[6-9]|\d\d)(?!\d)|[6-9]|\d\d)\d[\w.-]*|claude-3(?:[-.]\d+)?-sonnet[\w.-]*)|\bSonnet\s+(?:[3-4](?:\.\d+)?|5(?:\.[0-5])?)\b(?!\.\d)",
             re.IGNORECASE,
         ),
     ),

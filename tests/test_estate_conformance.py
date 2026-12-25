@@ -344,6 +344,8 @@ CLEAN = {
     "docs/decisions/ADR-0007.md": "Pin `gpt-6.1-sol` for the developer.\n",
     "src/README.md": "Squash merges collapse a batch of commits, so the analyser reads merge parents.\n",
     ".claude/agents/scout.md": "---\nname: scout\nmodel: claude-opus-5-5\n---\nStarted by claude-fable-coordinator.\n",
+    # Sonnet 5.6 builds and reviews (owner 2026-12-22), so only older ones are drift
+    ".claude/agents/builder.md": "---\nname: builder\nmodel: claude-sonnet-5-6\n---\nSonnet 5.6 builds.\n",
     "docs/HUMAN.md": "# Human\n\n- [ ] Answer `decision:hq-runner` in the cockpit.\n- [x] Old item.\n",
     "docs/agentic/CURRENT.md": (
         "The lens is gpt-6.3-astra.\nDesign goes to claude-fable-5-2.\nOpus 5.5 drives.\n"
@@ -432,6 +434,37 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertGreater(report["suppressed_prose_hits"]["dated"], 0)
         self.assertGreater(report["suppressed_prose_hits"]["negated"], 0)
+
+    def test_sonnet_is_retired_only_before_5_6(self):
+        pattern = next(
+            p for label, p in conformance.RETIRED_MODELS if label.startswith("Sonnet")
+        )
+        for text in (
+            "claude-sonnet-4-6",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-5-20260901",
+            "claude-sonnet-5-20260901",
+            "claude-sonnet-4-20250514",
+            "claude-3-5-sonnet-20241022",
+            "Sonnet 4.6",
+            "Sonnet 5",
+            "Sonnet 5.5 high",
+            "Sonnet 5.5.",
+        ):
+            self.assertRegex(text, pattern)
+        for text in (
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-6[1m]",
+            "claude-sonnet-5-6-20261101",
+            "claude-sonnet-5-10",
+            "claude-sonnet-6",
+            "Sonnet 5.6 high",
+            "Sonnet 5.6.",
+            "Sonnet 5.10",
+            "Sonnet 6",
+        ):
+            self.assertNotRegex(text, pattern)
 
     def test_only_a_positive_dated_owner_act_excuses_a_restriction(self):
         for notes, ok in (
@@ -778,6 +811,11 @@ MUTANTS = {
     "retired: Sonnet dropped": (
         "RETIRED_MODELS",
         lambda m: tuple(e for e in m.RETIRED_MODELS if not e[0].startswith("Sonnet")),
+    ),
+    "retired: Sonnet 5.6 reported too": (
+        "RETIRED_MODELS",
+        lambda m: m.RETIRED_MODELS
+        + (("Sonnet", re.compile(r"sonnet[- ]5[-.]6", re.IGNORECASE)),),
     ),
     "retired: Opus dropped": (
         "RETIRED_MODELS",
