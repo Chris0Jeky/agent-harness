@@ -863,7 +863,9 @@ after revalidation, including an ignored file that plain removal would delete; t
 carry that limitation, and the command does not claim arbitrary external-process occupancy
 detection.
 
-Deferred until earned by repeated use: `tier-up`, estate-wide mutation, and Gardener scheduling.
+Deferred until earned by repeated use: `tier-up`, estate-wide mutation, and Gardener scheduling. The
+first consumer for that schedule is the outcome ledger's `custody` run
+(`docs/evals/OUTCOME_LEDGER.md`), which alerts instead of losing labels silently.
 
 Template layout: `templates/tier1..tier4/` overlays + `templates/hooks/` + `templates/skills/`.
 

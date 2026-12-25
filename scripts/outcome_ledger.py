@@ -37,6 +37,7 @@ import time
 
 SCHEMA = "outcome-ledger/v1"
 PR_STATES_SCHEMA = "outcome-ledger/pr-states/v1"
+CUSTODY_SCHEMA = "outcome-ledger/custody/v1"
 PRODUCER = "agent-harness:scripts/outcome_ledger.py@1"
 SPLIT_SALT = "outcome-ledger/v1/split"
 HOLDOUT_PERCENT = 20
@@ -444,8 +445,18 @@ def join_pr_states(records, pr_states):
     for record in records.values():
         if record["type"] == "finding" and record.get("pr_url"):
             state = pr_states.get(record["pr_url"])
-            if isinstance(state, dict):
+            if isinstance(state, dict) and not _says_less(state, record.get("pr")):
                 record["pr"] = state
+
+
+def _says_less(new, old):
+    """Whether a failed probe of a PR would erase what an earlier probe of it established."""
+    if not isinstance(old, dict) or not new.get("error"):
+        return False
+    if new.get("state") is None:  # the PR itself could not be read
+        return old.get("state") is not None
+    # the PR was read, and only the search for a revert failed
+    return old.get("state") == new.get("state") and old.get("reverted") is not None
 
 
 def _overlay(lane, cstate, lane_findings, records, path, sha, observed_at, summary):
@@ -549,9 +560,10 @@ def _attach_worktree(finding, pair):
     if not pair:
         return
     _, worktree = pair
+    url = worktree.get("pr_url")
     finding.update(
         {
-            "pr_url": worktree.get("pr_url"),
+            "pr_url": url if isinstance(url, str) else None,
             "publication": str(worktree.get("status")),
             "worker_verify": worktree.get("verify"),
             "worker": finding["worker"] or worktree.get("entry"),
@@ -640,6 +652,25 @@ def _rekey(record):
     return record
 
 
+def _forgotten_pr_fields(new, old):
+    """The PR fields of ``old`` that ``new`` has nothing, or less, to say about.
+
+    A PR state belongs to one URL: once the finding points at another PR, the old PR's state is
+    not news about it.
+    """
+    same_pr = new.get("pr_url") in (None, old.get("pr_url"))
+    return [
+        field
+        for field in PR_FIELDS
+        if old.get(field) is not None
+        and (field != "pr" or same_pr)
+        and (
+            new.get(field) is None
+            or (field == "pr" and _says_less(new["pr"], old["pr"]))
+        )
+    ]
+
+
 def merge_prior(current, prior):
     """Carry what the swarm has since pruned; note what current supersedes.
 
@@ -667,12 +698,46 @@ def merge_prior(current, prior):
                 new.update({field: old.get(field) for field in LABEL_FIELDS})
                 new["worker"] = new["worker"] or worker
                 new["labels_carried"] = True
-            for field in PR_FIELDS:
-                if new.get(field) is None and old.get(field) is not None:
-                    new[field] = old[field]
+            for field in _forgotten_pr_fields(new, old):
+                new[field] = old[field]
         if _digest(new) != _digest(old):
             new["supersedes"] = _digest(old)
     return merged, carried
+
+
+def losses(records, existing):
+    """What replacing ``existing`` with ``records`` would forget: {kind: sorted record ids}.
+
+    A live item-table observation may lower a label, because it is current truth. Anything else
+    that would leave a record, a richer label or a PR field behind is a loss, and the usual
+    cause is an ``extract`` run without ``--prior``, or with an older ledger.
+    """
+    lost = defaultdict(list)
+    for record_id, old in sorted(existing.items()):
+        new = records.get(record_id)
+        if new is None:
+            lost["records"].append(record_id)
+        elif new["type"] == "finding" and old.get("type") == "finding":
+            live = new.get("status_raw") not in (None, "pruned")
+            if not live and _label_rank(old) > _label_rank(new):
+                lost["labels"].append(record_id)
+            if _forgotten_pr_fields(new, old):
+                lost["pr_fields"].append(record_id)
+    return dict(lost)
+
+
+def refuse_losses(records, out):
+    """Raise unless ``records`` can take the place of the ledger already at ``out``."""
+    if not Path(out).exists():
+        return
+    lost = losses(records, load_ledger(out))
+    if lost:
+        counts = ", ".join(f"{len(ids)} {kind}" for kind, ids in sorted(lost.items()))
+        example = next(iter(lost.values()))[0]
+        raise LedgerError(
+            f"writing {out} would lose {counts} (for example {example}): pass it as "
+            "--prior, or --allow-loss to start over"
+        )
 
 
 def _inside(path, root):
@@ -1019,6 +1084,121 @@ def metrics(records, split="dev", as_of=None):
     }
 
 
+# -- custody --------------------------------------------------------------------
+
+
+def custody(runs_root, folder, decided_floor, observed_at, fetch=None):
+    """One scheduled run over ``folder``, always carrying its own previous ledger.
+
+    Returns a report whose ``alerts`` name what someone should look at, and leaves it beside
+    the ledger. That report is also how the next run knows a ledger was there: if the ledger
+    has gone since, the labels went with it, and a new one must not look like a first run. So
+    the report is written before the ledger: a run cut short in between repeats its alerts.
+    """
+    if not 0 <= decided_floor <= 1:
+        raise LedgerError(f"--decided-floor must be from 0 to 1: {decided_floor}")
+    folder = Path(folder)
+    out, states, saved = (
+        folder / name for name in ("ledger.jsonl", "pr-states.json", "custody.json")
+    )
+    if _inside(folder, runs_root):
+        raise LedgerError(f"refusing to keep the ledger inside the runs root: {folder}")
+    first_run = not saved.exists()
+    prior = load_ledger(out) if out.exists() else {}
+    alerts = []
+    if not prior and _had_records(saved):
+        alerts.append(
+            {
+                "kind": "prior_lost",
+                "detail": f"{out} is missing or empty, but an earlier run left {saved}: "
+                "restore it from a backup before the swarm prunes its own history",
+            }
+        )
+    records, summary = extract(runs_root, observed_at)
+    records, carried = merge_prior(records, prior)
+    prs = (fetch or fetch_pr_states)(
+        r["pr_url"] for r in records.values() if r.get("pr_url")
+    )
+    join_pr_states(records, prs)
+    lost = losses(records, prior)
+    if lost:  # merge_prior carries everything, so this is a defect: keep the old one
+        raise LedgerError(f"refusing to replace {out}: the new ledger lost {lost}")
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = {"schema": PR_STATES_SCHEMA, "observed_at": observed_at, "prs": prs}
+    states.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", "utf-8")
+
+    if not summary["counts"].get("jobs"):
+        alerts.append(
+            {
+                "kind": "no_receipts",
+                "detail": f"{runs_root} holds no readable receipt: it may have moved",
+            }
+        )
+    unjoined = summary["counts"].get("unjoined_items", 0)
+    if unjoined:
+        alerts.append(
+            {
+                "kind": "unjoined_items",
+                "detail": f"{unjoined} coordinator items match no receipt: the swarm may "
+                "have changed how it names findings",
+            }
+        )
+    for problem in summary["problems"]:
+        alerts.append(
+            {
+                "kind": "unreadable",
+                "detail": f"{problem['path']}: {problem['error']}",
+            }
+        )
+    failed = sorted(url for url, state in prs.items() if state.get("error"))
+    if failed:
+        alerts.append(
+            {
+                "kind": "pr_probes_failed",
+                "detail": f"{len(failed)} of {len(prs)} PRs could not be read, for "
+                f"example {failed[0]}: {prs[failed[0]]['error']}",
+            }
+        )
+    block = metrics(records, as_of=_parse_time(observed_at))["findings"]
+    decided = (
+        (block["confirmed"] + block["refuted"]) / block["findings"]
+        if block["findings"]
+        else None
+    )
+    if decided is not None and decided < decided_floor:
+        alerts.append(
+            {
+                "kind": "decided_below_floor",
+                "detail": f"{decided:.1%} of findings have a verdict; the floor is "
+                f"{decided_floor:.1%}",
+            }
+        )
+    report = {
+        "schema": CUSTODY_SCHEMA,
+        "observed_at": observed_at,
+        "first_run": first_run,
+        "records": len(records),
+        "carried_from_prior": carried,
+        "decided_fraction": None if decided is None else round(decided, 4),
+        "decided_floor": decided_floor,
+        "alerts": alerts,
+    }
+    saved.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", "utf-8")
+    write_ledger(records, out, runs_root)
+    return report
+
+
+def _had_records(saved):
+    """Whether an earlier run's report says it left records; one that cannot be read may have."""
+    if not saved.exists():
+        return False
+    try:
+        report, _ = _read_json(saved)
+        return report["records"] != 0
+    except (OSError, *STRUCTURE_ERRORS):
+        return True
+
+
 # -- CLI ---------------------------------------------------------------------------
 
 
@@ -1041,6 +1221,28 @@ def main(argv=None):
         "--pr-states", type=Path, help=f"{PR_STATES_SCHEMA} JSON to join on PR URL"
     )
     ext.add_argument(
+        "--observed-at", default=None, help="provenance timestamp (default: now)"
+    )
+    ext.add_argument(
+        "--allow-loss",
+        action="store_true",
+        help="replace --out even when that drops records or labels it holds",
+    )
+    cus = sub.add_parser(
+        "custody",
+        help="one scheduled run: extract, PR states, metrics, and alerts (exit 3)",
+    )
+    cus.add_argument("--runs-root", type=Path, required=True)
+    cus.add_argument(
+        "--dir", type=Path, required=True, help="where the private ledger is kept"
+    )
+    cus.add_argument(
+        "--decided-floor",
+        type=float,
+        required=True,
+        help="alert when a smaller share of findings than this has a verdict (0 to 1)",
+    )
+    cus.add_argument(
         "--observed-at", default=None, help="provenance timestamp (default: now)"
     )
     urls = sub.add_parser("pr-urls", help="list the PR URLs a ledger needs states for")
@@ -1078,9 +1280,20 @@ def main(argv=None):
                 records, carried = merge_prior(records, load_ledger(args.prior))
                 join_pr_states(records, pr_states)
                 summary["counts"]["carried_from_prior"] = carried
+            if not args.allow_loss:
+                refuse_losses(records, args.out)
             summary["records"] = write_ledger(records, args.out, args.runs_root)
             summary["out"] = str(args.out)
             print(json.dumps(summary, sort_keys=True, indent=2))
+        elif args.command == "custody":
+            report = custody(
+                args.runs_root,
+                args.dir,
+                args.decided_floor,
+                args.observed_at or _now(),
+            )
+            print(json.dumps(report, sort_keys=True, indent=2))
+            return 3 if report["alerts"] else 0
         elif args.command == "pr-urls":
             records = load_ledger(args.ledger)
             for url in sorted(
