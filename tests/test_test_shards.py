@@ -1,9 +1,15 @@
 """scripts/test_shards.py: the CI parts together run every discovered test exactly once."""
 
+from contextlib import redirect_stdout
 import importlib.util
+import io
+import os
 import re
 from pathlib import Path
+import tempfile
+import textwrap
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "test_shards.py"
 spec = importlib.util.spec_from_file_location("test_shards", SCRIPT)
@@ -91,6 +97,84 @@ class PartitionTests(unittest.TestCase):
     def test_an_unknown_part_is_refused(self):
         with self.assertRaises(ValueError):
             shards.part("everything", self.whole)
+
+
+class UnitTests(unittest.TestCase):
+    """A part split into processes: every test still runs once, and nothing ends quietly."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.whole = shards.discover()
+
+    def test_the_units_of_a_part_hold_exactly_its_tests(self):
+        for name in shards.NAMES:
+            with self.subTest(part=name):
+                suite = shards.part(name, self.whole)
+                units = shards.units(suite)
+                loaded = []
+                for unit, expected in units.items():
+                    tests = ids(unittest.TestLoader().loadTestsFromName(unit))
+                    self.assertEqual(len(tests), expected, unit)
+                    loaded += tests
+                self.assertEqual(sorted(loaded), sorted(ids(suite)))
+
+    def test_the_slow_modules_exist_and_start_first_by_class(self):
+        units = list(shards.units(shards.part("rest", self.whole)))
+        split = [unit for unit in units if "." in unit]
+        self.assertEqual(units[: len(split)], split)
+        self.assertEqual(
+            list(dict.fromkeys(unit.split(".")[0] for unit in split)),
+            list(shards.BY_CLASS),
+        )
+
+    def run_units(self, sources):
+        """(exit code, output) of `run_parallel` over throwaway modules, two at a time."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, body in sources.items():
+                text = "import os, unittest\n\nclass T(unittest.TestCase):\n"
+                text += textwrap.indent(textwrap.dedent(body), "    ")
+                (Path(folder) / f"{name}.py").write_text(text, encoding="utf-8")
+            counts = {name: body.count("def test") for name, body in sources.items()}
+            out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            suite = mock.Mock(**{"countTestCases.return_value": sum(counts.values())})
+            with (
+                mock.patch.dict(os.environ, {"PYTHONPATH": folder}),
+                mock.patch.object(shards, "units", return_value=counts),
+                redirect_stdout(out),
+            ):
+                os.environ.pop("PYTHONUNBUFFERED", None)  # print waits for the exit
+                code = shards.run_parallel(suite, 2)
+            out.flush()
+            return code, out.buffer.getvalue().decode("utf-8", "replace")
+
+    def test_passing_units_pass_and_show_their_own_output(self):
+        code, output = self.run_units(
+            {
+                "shard_fake_a": "def test_one(self): print('from a')\n",
+                "shard_fake_b": "@unittest.skip('why')\ndef test_two(self): pass\n",
+            }
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("from a", output)
+        self.assertIn("2 tests in 2 units on 2 processes", output)
+        self.assertIn("OK (skipped=1)", output.splitlines()[-1])
+
+    def test_a_unit_that_fails_crashes_or_loads_short_fails_the_part(self):
+        bad = {
+            "shard_fake_fails": "def test_one(self): self.fail('no')\n",
+            # a hard exit reports success to the shell and prints no unittest summary
+            "shard_fake_exits": "def test_one(self): os._exit(0)\n",
+            # discovery counted a test that the unit's own process does not have
+            "shard_fake_short": "if False:\n    def test_one(self): pass\n",
+            "shard_fake_broken": "raise ImportError('broken')\ndef test_one(self): pass\n",
+        }
+        for name, body in bad.items():
+            with self.subTest(unit=name):
+                code, output = self.run_units(
+                    {name: body, "shard_fake_ok": "def test_ok(self): pass\n"}
+                )
+                self.assertEqual(code, 1, output)
+                self.assertTrue(output.rstrip().endswith(f"FAILED {name}"), output)
 
 
 if __name__ == "__main__":
