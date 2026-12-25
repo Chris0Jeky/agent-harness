@@ -45,12 +45,24 @@ def enabled(state, event):
 class ExhaustiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.graph = model.Graph()
-        cls.result = model.model_check(graph=cls.graph)
+        # The bare calls the CLI's `check` and `diagram` make. The diagram gets the graph the
+        # check built, which is the same one as long as it asks for the default graph.
+        built, real = [], model.Graph
+
+        def build(*args, **kwargs):
+            built.append(real(*args, **kwargs))
+            return built[-1]
+
+        with mock.patch.object(model, "Graph", build):
+            cls.result = model.model_check()
+        (cls.graph,) = built
+        with mock.patch.object(model, "Graph", return_value=cls.graph) as asked:
+            cls.diagram = model.mermaid()
+        asked.assert_called_once_with()
 
     @classmethod
     def tearDownClass(cls):
-        del cls.graph, cls.result
+        del cls.graph, cls.result, cls.diagram
 
     def test_the_whole_reachable_graph_is_explored(self):
         """The baseline is never a prefix: every node is expanded, on every tier."""
@@ -68,10 +80,9 @@ class ExhaustiveTests(unittest.TestCase):
                     self.assertIn(successor, self.graph._ids)
 
     def test_the_diagram_names_every_phase_and_matches_the_contract_doc(self):
-        diagram = model.mermaid(self.graph)
         for phase in self.result["phases"]:
-            self.assertIn(phase, diagram)
-        self.assertIn(diagram, CONTRACT.read_text(encoding="utf-8"))
+            self.assertIn(phase, self.diagram)
+        self.assertIn(self.diagram, CONTRACT.read_text(encoding="utf-8"))
 
     def test_the_model_satisfies_every_invariant(self):
         self.assertTrue(self.result["ok"], self.result["violations"][:3])

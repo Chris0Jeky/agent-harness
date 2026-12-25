@@ -752,14 +752,13 @@ def _whole_graph_checks(graph, sizes, add):
         )
 
 
-def model_check(mutants=frozenset(), sizes=SIZES, enough=None, graph=None):
-    """Check every law on the reachable graph (or on ``graph``, when it is already built).
+def model_check(mutants=frozenset(), sizes=SIZES, enough=None):
+    """Check every law on the reachable graph.
 
     ``enough`` is for a table expected to fail: see ``Graph``. A search it cuts short reports
     ``complete: false`` and is never ``ok``.
     """
-    if graph is None:
-        graph = Graph(mutants, sizes=sizes, enough=enough)
+    graph = Graph(mutants, sizes=sizes, enough=enough)
     violations = []
 
     def add(kind, node, detail):
@@ -967,9 +966,9 @@ def random_traces(
         }
 
 
-def mermaid(graph=None):
+def mermaid():
     """Phase-level diagram of the reachable graph, for the contract doc."""
-    graph = graph or Graph()
+    graph = Graph()
     edges = defaultdict(set)
     for (state, _), out in zip(graph.nodes, graph.edges):
         for event, successor in out:
